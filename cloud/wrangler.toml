@@ -1,0 +1,21 @@
+name = "subledger-drive-backup"
+main = "worker.mjs"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[vars]
+APP_ORIGIN = "https://captainvc.github.io"
+
+[triggers]
+crons = ["0 4 * * *"]
+
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "BACKUPS"
+class_name = "DriveBackup"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DriveBackup"]

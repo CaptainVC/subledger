@@ -30,6 +30,7 @@
   let route = 'overview', month, selected, dimension = 'category', chartPeriod = 12;
   let spendPeriod = 'monthly', showFilters = false, optionsField = 'method';
   let weeklyBackups = [], weeklyBackupError = '';
+  let driveConfig, driveStatus, driveError = '', drivePending = false, driveBusy = false, driveRetry;
   const filter = { search: '', status: '', category: '', sort: compactLayout.matches ? 'renewal' : 'name' };
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
   const i = icon => '<i data-lucide="' + icon + '" aria-hidden="true"></i>';
@@ -114,7 +115,10 @@
       notify(result.message || message || 'Saved');
       if (dialog.open) dialog.close();
       render();
-      if (local) refreshWeeklyBackups();
+      if (local) {
+        refreshWeeklyBackups();
+        syncDrive();
+      }
       if (active?.id) document.getElementById(active.id)?.focus();
       return true;
     } catch (error) {
@@ -327,6 +331,79 @@
       refreshIcons(panel);
     }
   }
+  function driveStatusMarkup() {
+    if (driveError) return '<p class="form-message" role="status">' + esc(driveError) + '</p>';
+    if (!navigator.onLine) return '<p>Offline. Changes will sync when you next use the app online.</p>';
+    const last = driveStatus?.syncedAt ? backupLabel(Date.parse(driveStatus.syncedAt)) : '';
+    return '<p>' + (last ? 'Last synced ' + esc(last) + '.' : 'Waiting for the first saved ledger to sync.') + '</p>' +
+      (driveStatus?.week ? '<p>Latest weekly copy <strong>' + esc(dateLabel(driveStatus.week,{day:'numeric',month:'short',year:'numeric'})) + '</strong></p>'
+        : '<p>Weekly copies begin after the first sync.</p>');
+  }
+  function drivePanel() {
+    return '<section class="panel"><div class="panel-head"><h2>Google Drive backups</h2></div>' +
+      (driveConfig ? '<div id="drive-status">' + driveStatusMarkup() + '</div><div class="settings-row">' +
+        action('drive-disconnect','Disconnect this device','','secondary') + '</div>'
+        : '<p>Connect your backup service to send saved changes to your dedicated Drive folder.</p>' +
+          '<form id="drive-setup"><div class="form-grid">' +
+          input('endpoint','Backup service address','','type="url" required placeholder="https://…workers.dev" spellcheck="false"') +
+          input('key','Device key','','type="password" required minlength="32" maxlength="128" autocomplete="off" spellcheck="false"') +
+          '</div><div class="settings-row"><button class="primary" type="submit">' + i('link') + ' Connect backup</button></div></form>') + '</section>';
+  }
+  async function driveRequest(config, path, snapshot) {
+    const response = await fetch(config.endpoint + path, {
+      method:snapshot ? 'POST' : 'GET', headers:{ Authorization:'Bearer ' + config.key, 'X-SubLedger-Device':config.device,
+        ...(snapshot ? {'Content-Type':'application/json'} : {}) },
+      body:snapshot ? JSON.stringify(snapshot) : undefined,
+      cache:'no-store', redirect:'error', signal:AbortSignal.timeout(50000)
+    });
+    const status = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(status.error || 'Backup service returned HTTP ' + response.status + '.');
+      error.retryable = response.status >= 500;
+      throw error;
+    }
+    if (!Number.isSafeInteger(status.revision)) throw new Error('This address did not return a SubLedger backup service response.');
+    return status;
+  }
+  function repaintDriveStatus() {
+    const target = $('#drive-status');
+    if (target) target.innerHTML = driveStatusMarkup();
+  }
+  async function syncDrive() {
+    if (!driveConfig || !navigator.onLine) return;
+    drivePending = true;
+    if (driveBusy) return;
+    driveBusy = true;
+    clearTimeout(driveRetry);
+    try {
+      while (drivePending && driveConfig && navigator.onLine) {
+        drivePending = false;
+        const config = driveConfig;
+        try {
+          let status = await driveRequest(config,'/status');
+          const snapshot = await LocalStore.load();
+          if (driveConfig !== config) continue;
+          if (snapshot.revision > status.revision && snapshot.revision > 0) {
+            status = await driveRequest(config,'/sync',snapshot);
+          } else if (snapshot.revision < status.revision && snapshot.revision > 0) {
+            throw new Error('Drive has a newer ledger. Reconnect the service if you restored to a new device.');
+          }
+          if (driveConfig !== config) continue;
+          driveStatus = status;
+          driveError = '';
+        } catch (error) {
+          if (driveConfig !== config) continue;
+          driveError = error.message;
+          if (error.retryable || error.name === 'TypeError' || error.name === 'TimeoutError') {
+            driveRetry = setTimeout(syncDrive,60000);
+          }
+        }
+        repaintDriveStatus();
+      }
+    } finally {
+      driveBusy = false;
+    }
+  }
   function settingsScreen() {
     const prefs = data.settings;
     const reminderMode = local ? '' : select('reminder','Delivery',[['off','Off'],['email','Email digest'],['calendar','Google Calendar']],prefs.reminder);
@@ -349,6 +426,7 @@
       (local ? '<section class="panel"><div class="panel-head"><h2>Weekly backups</h2></div>' +
         '<p>SubLedger keeps the latest three on this device. It checks for a backup when you open the app or save a change.</p>' +
         '<div id="weekly-backups">' + weeklyBackupsMarkup() + '</div></section>' : '') +
+      (local ? drivePanel() : '') +
       '<section class="panel"><div class="panel-head"><h2>Data ownership</h2></div><p>' + storageDescription + '</p>' +
       (sheetUrl ? '<a class="secondary" href="' + esc(sheetUrl) + '" target="_blank" rel="noopener">' + i('spreadsheet') + ' Open spreadsheet</a>' : local ? '' : action('clear-demo','Clear sample ledger','trash-2')) + '</section></div>';
   }
@@ -664,6 +742,15 @@
       }
       return;
     }
+    if (command === 'drive-disconnect') {
+      if (!confirm('Stop sending changes from this device? The service can still back up the last copy it received.')) return;
+      await LocalStore.saveDrive(null);
+      driveConfig = undefined;
+      clearTimeout(driveRetry);
+      render();
+      notify('Device disconnected');
+      return;
+    }
     if (command === 'calendar-export') {
       const until = Ledger.addDays(at, 90);
       const events = Ledger.report(data, at).upcoming.filter(event => !event.paid && event.date < until);
@@ -747,6 +834,28 @@
     event.preventDefault();
     try {
       if (event.target.id === 'subscription-form') await saveDraft();
+      if (event.target.id === 'drive-setup') {
+        const values = Object.fromEntries(new FormData(event.target));
+        const endpoint = new URL(values.endpoint);
+        if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
+            endpoint.pathname !== '/' || endpoint.search || endpoint.hash || !/^[A-Za-z0-9_-]{32,128}$/.test(values.key.trim())) {
+          throw new Error('Enter the HTTPS backup service address and a valid device key.');
+        }
+        const config = { endpoint:endpoint.origin, key:values.key.trim(), device:await LocalStore.driveDevice() };
+        const submit = event.target.querySelector('[type="submit"]');
+        submit.disabled = true;
+        try {
+          driveStatus = await driveRequest(config,'/status');
+          await LocalStore.saveDrive(config);
+          driveConfig = config;
+          driveError = '';
+          render();
+          syncDrive();
+          notify('Drive backup connected');
+        } finally {
+          submit.disabled = false;
+        }
+      }
       if (event.target.id === 'saved-options') {
         const { field, name } = Object.fromEntries(new FormData(event.target));
         if (await save({ type:'option', field, name }, 'Option saved')) $('#option-name').focus();
@@ -832,6 +941,7 @@
   if (local) document.addEventListener('visibilitychange', () => {
     if (!data || document.hidden) return;
     refreshWeeklyBackups();
+    syncDrive();
     const date = now();
     if (date === at) return;
     if (selected === at) {
@@ -841,9 +951,14 @@
     at = date;
     render();
   });
+  if (local) {
+    window.addEventListener('online', () => { repaintDriveStatus(); syncDrive(); });
+    window.addEventListener('offline',repaintDriveStatus);
+  }
   (async () => {
     try {
       const loaded = local ? { data:await LocalStore.load() } : live ? await rpc('loadLedger') : { data:getDemo() };
+      if (local) driveConfig = await LocalStore.loadDrive();
       data = loaded.data;
       at = loaded.today || now();
       month = at.slice(0,7) + '-01';
@@ -852,7 +967,10 @@
       $('#demo-label').hidden = live || local;
       $('#workspace-status').textContent = local ? 'Stored on this device' : live ? 'Private Google Sheet' : 'Local demo';
       changeRoute();
-      if (local) refreshWeeklyBackups();
+      if (local) {
+        refreshWeeklyBackups();
+        syncDrive();
+      }
     } catch (error) {
       main.innerHTML = '<div class="notice" role="alert">' + esc(error.message) + '</div>';
       refreshIcons();

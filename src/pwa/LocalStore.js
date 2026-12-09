@@ -3,6 +3,8 @@ const LocalStore = (() => {
   const storeName = 'ledger';
   const key = 'current';
   const backupIndex = 'weekly-backups';
+  const driveKey = 'drive-connection';
+  const deviceKey = 'drive-device';
   const backupKey = timestamp => 'weekly:' + timestamp;
   const week = 7 * 24 * 60 * 60 * 1000;
   const retention = 3;
@@ -101,5 +103,17 @@ const LocalStore = (() => {
     });
   }
 
-  return { load, save, captureWeeklyBackup, readBackup };
+  const loadDrive = () => transaction('readonly',[driveKey],([config]) => config);
+  const driveDevice = () => transaction('readwrite',[deviceKey],([saved],store) => {
+    if (saved) return saved;
+    const id = crypto.randomUUID();
+    store.put(id,deviceKey);
+    return id;
+  });
+  const saveDrive = config => transaction('readwrite',[driveKey],(_,store) => {
+    if (config) store.put(config,driveKey);
+    else store.delete(driveKey);
+  });
+
+  return { load, save, captureWeeklyBackup, readBackup, loadDrive, saveDrive, driveDevice };
 })();

@@ -4,7 +4,7 @@ The iPhone install is a Progressive Web App. Its static files can be deployed fr
 
 ## Data and backups
 
-- Your ledger is an unencrypted, versioned JSON document stored in IndexedDB under the app's web address. The browser stores it on the device. There is no account, spreadsheet connection or remote ledger.
+- Your ledger is an unencrypted, versioned JSON document stored in IndexedDB under the app's web address. The browser stores it on the device. The local edition needs no account. [Automatic Google Drive backups](drive-backup.md) are optional.
 - Install the app first and open it from its icon. Safari and the installed app can have distinct storage. Devices and site addresses can also have separate ledgers.
 - Use **Settings → Export JSON**. On iPhone, share the exported file to Google Drive or save it in Files, including iCloud Drive. Use **Restore JSON** to load a backup into another device or recover after clearing storage. A Drive backup is a manual snapshot.
 - To move from Apps Script, export JSON from the existing app, install and open the new app, then use **Restore JSON**. Check subscription counts and payment histories before retiring the old app. Keep the same hosting address for future updates.
