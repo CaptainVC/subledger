@@ -410,7 +410,9 @@
     const reminderDescription = local ? 'Export the next 90 days of renewals with alerts. Add the file to your calendar to receive them.'
       : live ? 'Email goes to your owner account. Calendar reminders use your primary calendar and cap lead time at 28 days.'
       : 'Reminder preferences are saved locally. Delivery is available in the deployed Apps Script app.';
-    const storageDescription = local ? 'Your ledger stays on this device. Save a JSON backup to Files or Google Drive to move it or recover it later.'
+    const storageDescription = local ? driveConfig
+      ? 'Your ledger is saved on this device. Your connected backup service also sends a copy to Google Drive.'
+      : 'Your ledger stays on this device. Save a JSON backup to Files or Google Drive to move it or recover it later.'
       : live ? 'Your ledger is stored in your private Google spreadsheet.' : 'This demo stores changes in this browser. Sample subscriptions are included on first launch.';
     return '<div class="settings-grid"><form id="preferences"><section class="panel"><div class="panel-head"><h2>Preferences</h2></div><div class="form-grid">' +
       select('theme','Appearance',[['light','Light'],['dark','Dark'],['system','System']],prefs.theme) +
