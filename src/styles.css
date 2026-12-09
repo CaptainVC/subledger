@@ -1268,6 +1268,9 @@ details > .row-actions {
   gap: 8px;
   min-width: 0;
 }
+.empty-actions {
+  justify-content: center;
+}
 .editor-title h2 {
   overflow-wrap: anywhere;
 }

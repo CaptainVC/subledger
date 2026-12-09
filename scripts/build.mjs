@@ -42,7 +42,9 @@ const parts = {
 };
 const notice = '\n<!-- Bundled third-party license notices\n' + licenses.join('\n\n').replace(/--/g, '—') + '\n-->\n';
 const template = await read('src/index.html');
-const entry = template.replace('</head>', notice + '</head>').replace(/\/\* (\w+) \*\//g, (_, key) => parts[key].replace(/<\/script/gi, '<\\/script'));
+const renderEntry = values => template.replace('</head>', notice + '</head>')
+  .replace(/\/\* (\w+) \*\//g, (_, key) => values[key].replace(/<\/script/gi, '<\\/script'));
+const entry = renderEntry(parts);
 // A small, pasteable alternative for the initial Apps Script install on iOS.
 const library = (name, path, source) => {
   const integrity = 'sha384-' + createHash('sha384').update(source).digest('base64');
@@ -81,13 +83,40 @@ const compactEntry = template
   </script>
 </body>`);
 
+const appManifest = await read('src/pwa/manifest.webmanifest');
+const offlineScript = await read('src/pwa/sw.js');
+const localScripts = await Promise.all(['LocalStore.js','CalendarExport.js'].map(file => read('src/pwa/' + file)));
+const iconNames = [180,192,512].map(size => 'icon-' + size + '.png');
+const icons = await Promise.all(iconNames.map(file => readFile('src/pwa/' + file)));
+const localEntry = renderEntry({ ...parts, CLIENT: [...localScripts, parts.CLIENT].join('\n') })
+  .replace('<title>SubLedger</title>', `<title>SubLedger</title>
+  <meta name="subledger-local" content="true">
+  <meta name="theme-color" content="#101018">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">`)
+  .replace('</body>', `  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(error => console.warn('Offline setup failed', error));
+    }
+  </script>
+</body>`);
+const version = createHash('sha256').update(localEntry).update(appManifest).update(offlineScript);
+for (const icon of icons) version.update(icon);
+const worker = offlineScript.replace('BUILD_VERSION', version.digest('hex').slice(0,16));
+
 await mkdir('dist/gas', { recursive: true });
 await mkdir('dist/demo', { recursive: true });
 await mkdir('dist/iphone', { recursive: true });
+await mkdir('dist/pwa', { recursive: true });
 await Promise.all([
   writeFile('dist/gas/Index.html', entry),
   writeFile('dist/iphone/Index.html.txt', compactEntry),
   writeFile('dist/demo/index.html', entry),
+  writeFile('dist/pwa/index.html', localEntry),
+  writeFile('dist/pwa/sw.js', worker),
+  writeFile('dist/pwa/manifest.webmanifest', appManifest),
+  ...icons.map((icon, index) => writeFile('dist/pwa/' + iconNames[index], icon)),
   writeFile('dist/gas/Domain.gs', domain),
   copyFile('src/Server.gs', 'dist/gas/Server.gs'),
   copyFile('src/appsscript.json', 'dist/gas/appsscript.json')

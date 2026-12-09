@@ -3,7 +3,8 @@
   const $ = selector => document.querySelector(selector);
   const main = $('#main');
   const dialog = $('#editor');
-  const live = typeof google !== 'undefined' && Boolean(google.script?.run);
+  const local = Boolean($('meta[name="subledger-local"]'));
+  const live = !local && typeof google !== 'undefined' && Boolean(google.script?.run);
   const storageKey = 'subledger.demo.v2';
   const compactLayout = matchMedia('(max-width: 700px)');
   const routes = {
@@ -73,6 +74,7 @@
   function bootstrapTheme() {
     const dark = data.settings.theme === 'dark' || data.settings.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches;
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    if (local) $('meta[name="theme-color"]').content = dark ? '#101018' : '#f3f2f8';
     const button = $('.theme-toggle');
     button.innerHTML = i(dark ? 'sun' : 'moon') + '<span>' + (dark ? 'Light mode' : 'Dark mode') + '</span>' + i('chevron-right');
     $('.mobile-theme').innerHTML = i(dark ? 'sun' : 'moon');
@@ -91,7 +93,8 @@
     try {
       const request = { ...command, revision: data.revision };
       let result;
-      if (live) result = await rpc('saveLedger', request);
+      if (local) result = await LocalStore.save(request);
+      else if (live) result = await rpc('saveLedger', request);
       else {
         const current = getDemo();
         if (current.revision !== request.revision) throw new Error('The ledger changed in another tab. Reload before saving.');
@@ -192,6 +195,10 @@
   }
   function subscriptionResults(summary) {
     const items = filtered(summary);
+    if (local && !data.subscriptions.length) {
+      return '<div class="empty"><p>' + i('layers-3') + ' Add your first subscription or restore a JSON backup.</p><div class="settings-row empty-actions">' +
+        action('add','Add a plan','plus','primary') + action('restore','Restore JSON','rotate-ccw') + '</div></div>';
+    }
     if (!compactLayout.matches || !items.length) return table(items, summary);
     const next = new Map();
     for (const event of summary.upcoming) if (!event.paid && !next.has(event.item.id)) next.set(event.item.id, event);
@@ -261,18 +268,24 @@
   }
   function settingsScreen() {
     const prefs = data.settings;
+    const reminderMode = local ? '' : select('reminder','Delivery',[['off','Off'],['email','Email digest'],['calendar','Google Calendar']],prefs.reminder);
+    const reminderDescription = local ? 'Export the next 90 days of renewals with alerts. Add the file to your calendar to receive them.'
+      : live ? 'Email goes to your owner account. Calendar reminders use your primary calendar and cap lead time at 28 days.'
+      : 'Reminder preferences are saved locally. Delivery is available in the deployed Apps Script app.';
+    const storageDescription = local ? 'Your ledger stays on this device. Save a JSON backup to Files or Google Drive to move it or recover it later.'
+      : live ? 'Your ledger is stored in your private Google spreadsheet.' : 'This demo stores changes in this browser. Sample subscriptions are included on first launch.';
     return '<div class="settings-grid"><form id="preferences"><section class="panel"><div class="panel-head"><h2>Preferences</h2></div><div class="form-grid">' +
       select('theme','Appearance',[['light','Light'],['dark','Dark'],['system','System']],prefs.theme) +
       input('currency','Reporting currency',prefs.currency,'required pattern="[A-Za-z]{3}" maxlength="3"') +
       input('timezone','Timezone',prefs.timezone,'required maxlength="80" list="timezones"') + '<datalist id="timezones"><option>Asia/Kolkata</option><option>UTC</option><option>America/New_York</option><option>Europe/London</option></datalist>' +
       '<label class="field"><span>Exchange rates</span><textarea name="rates" rows="2" placeholder="USD=85">' + esc(Object.entries(prefs.rates).map(([code,rate]) => code + '=' + rate).join('\n')) + '</textarea></label></div><p>Enter one rate per line as USD=85. Each rate is the reporting currency per unit of the foreign currency.</p></section>' +
       '<section class="panel"><div class="panel-head"><h2>Renewal reminders</h2></div><div class="form-grid">' +
-      select('reminder','Delivery',[['off','Off'],['email','Email digest'],['calendar','Google Calendar']],prefs.reminder) +
-      input('lead','Days in advance',prefs.lead,'required type="number" min="0" max="30"') + '</div><p>' + (live ? 'Email goes to your owner account. Calendar reminders use your primary calendar and cap lead time at 28 days.' : 'Reminder preferences are saved locally. Delivery is available in the deployed Apps Script app.') + '</p><div class="settings-row"><button class="primary" type="submit">' + i('check') + ' Save preferences</button></div></section></form>' +
+      reminderMode + input('lead','Days in advance',prefs.lead,'required type="number" min="0" max="30"') + '</div><p>' + reminderDescription + '</p><div class="settings-row"><button class="primary" type="submit">' + i('check') + ' Save preferences</button>' +
+      (local ? action('calendar-export','Export calendar','calendar-down') : '') + '</div></section></form>' +
       '<section class="panel"><div class="panel-head"><h2>Back up and restore</h2></div><p>JSON preserves settings, icons, pricing and payments. CSV exchanges subscription fields.</p><div class="settings-row">' +
-      action('json','Export JSON','download') + action('csv','Export CSV','download') + action('import','Import file','upload') + action('restore','Restore JSON','rotate-ccw') + '</div><input id="file-picker" type="file" accept=".json,.csv" hidden></section>' +
-      '<section class="panel"><div class="panel-head"><h2>Data ownership</h2></div><p>' + (live ? 'Your ledger is stored in your private Google spreadsheet.' : 'This demo stores changes in this browser. Sample subscriptions are included on first launch.') + '</p>' +
-      (sheetUrl ? '<a class="secondary" href="' + esc(sheetUrl) + '" target="_blank" rel="noopener">' + i('spreadsheet') + ' Open spreadsheet</a>' : action('clear-demo','Clear sample ledger','trash-2')) + '</section></div>';
+      action('json','Export JSON','download') + action('csv','Export CSV','download') + action('import','Import file','upload') + action('restore','Restore JSON','rotate-ccw') + '</div></section>' +
+      '<section class="panel"><div class="panel-head"><h2>Data ownership</h2></div><p>' + storageDescription + '</p>' +
+      (sheetUrl ? '<a class="secondary" href="' + esc(sheetUrl) + '" target="_blank" rel="noopener">' + i('spreadsheet') + ' Open spreadsheet</a>' : local ? '' : action('clear-demo','Clear sample ledger','trash-2')) + '</section></div>';
   }
   function drawChart(summary) {
     const canvas = $('#spending-chart');
@@ -302,7 +315,7 @@
     if (!data) return;
     chart?.destroy();
     bootstrapTheme();
-    if (!live) $('#demo-label').lastChild.textContent = data.subscriptions.some(item => item.id.startsWith('sample-')) ? ' Sample data' : ' Local demo';
+    if (!live && !local) $('#demo-label').lastChild.textContent = data.subscriptions.some(item => item.id.startsWith('sample-')) ? ' Sample data' : ' Local demo';
     const summary = Ledger.report(data, at, dimension);
     const navigation = compactLayout.matches ? ['subscriptions','overview','calendar','insights','settings'] : Object.keys(routes);
     $('#nav').innerHTML = navigation.map(key => {
@@ -354,7 +367,7 @@
       check('auto','Automatically renews',item.auto) +
       '<label class="field full"><span>Notes</span><textarea name="notes" maxlength="2500" rows="2">' + esc(item.notes) + '</textarea></label>' +
       '<div class="settings-row full"><span id="edit-icon">' + service(item) + '</span>' +
-      action('icon','Upload icon','upload') + action('discover','Find favicon','image') + action('remove-icon','Remove icon','x') +
+      action('icon','Upload icon','upload') + (local ? '' : action('discover','Find favicon','image')) + action('remove-icon','Remove icon','x') +
       '<input type="file" id="icon-file" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon" hidden></div></div></details>' +
       (existing ? '<details><summary>Price, payment and refund history</summary><div class="history-form">' +
       select('historyType','Entry type',[['payment','Payment'],['refund','Refund'],['price','Price change']],'payment') +
@@ -459,12 +472,20 @@
     refreshIcons(dialog);
     editorError('Entry added. Save the subscription to keep it.');
   }
-  function exportFile(type) {
-    const content = type === 'csv' ? Ledger.exportCsv(data) : JSON.stringify(data);
-    const url = URL.createObjectURL(new Blob([content],{ type:type === 'csv' ? 'text/csv;charset=utf-8' : 'application/json' }));
+  async function exportFile(type, content, mime) {
+    const file = new File([content], 'subledger-' + now() + '.' + type, { type:mime });
+    if (local && navigator.canShare?.({ files:[file] })) {
+      try {
+        await navigator.share({ files:[file] });
+        return;
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+      }
+    }
+    const url = URL.createObjectURL(file);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'subledger-' + now() + '.' + type;
+    link.download = file.name;
     link.target = '_self';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
@@ -510,7 +531,17 @@
       selected = month === at.slice(0,7) + '-01' ? at : month;
       render(); $('[data-action="' + command + '"]')?.focus(); return;
     }
-    if (command === 'json' || command === 'csv') { exportFile(command); return; }
+    if (command === 'json') { await exportFile('json', JSON.stringify(data), 'application/json'); return; }
+    if (command === 'csv') { await exportFile('csv', Ledger.exportCsv(data), 'text/csv;charset=utf-8'); return; }
+    if (command === 'calendar-export') {
+      const until = Ledger.addDays(at, 90);
+      const events = Ledger.report(data, at).upcoming.filter(event => !event.paid && event.date < until);
+      if (!events.length) { notify('No upcoming renewals to export.'); return; }
+      const leadInput = $('#preferences [name=lead]');
+      if (!leadInput.reportValidity()) return;
+      await exportFile('ics', CalendarExport.create(events, Number(leadInput.value)), 'text/calendar;charset=utf-8');
+      return;
+    }
     if (command === 'import' || command === 'restore') {
       const picker = $('#file-picker');
       picker.dataset.restore = String(command === 'restore');
@@ -536,7 +567,7 @@
     if (command === 'icon') { $('#icon-file').click(); return; }
     if (command === 'remove-icon') { editItem.skipIcon = true; updateIcon(''); return; }
     if (command === 'discover') {
-      if (!live) { editorError('Favicon discovery runs in the deployed app. You can upload an icon here.'); return; }
+      if (!live) { editorError(local ? 'Choose an icon image to use from your device.' : 'Favicon discovery runs in the deployed app. You can upload an icon here.'); return; }
       if (!Ledger.host(form.elements.website.value)) { editorError('Enter a valid HTTPS website first.'); return; }
       const source = editItem;
       button.disabled = true;
@@ -638,16 +669,27 @@
   window.addEventListener('hashchange',changeRoute);
   compactLayout.addEventListener('change', changeRoute);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (data?.settings.theme === 'system') render(); });
+  if (local) document.addEventListener('visibilitychange', () => {
+    if (!data || document.hidden) return;
+    const date = now();
+    if (date === at) return;
+    if (selected === at) {
+      month = date.slice(0,7) + '-01';
+      selected = date;
+    }
+    at = date;
+    render();
+  });
   (async () => {
     try {
-      const loaded = live ? await rpc('loadLedger') : { data:getDemo() };
+      const loaded = local ? { data:await LocalStore.load() } : live ? await rpc('loadLedger') : { data:getDemo() };
       data = loaded.data;
       at = loaded.today || now();
       month = at.slice(0,7) + '-01';
       selected = at;
       sheetUrl = loaded.sheetUrl;
-      $('#demo-label').hidden = live;
-      $('#workspace-status').textContent = live ? 'Private Google Sheet' : 'Local demo';
+      $('#demo-label').hidden = live || local;
+      $('#workspace-status').textContent = local ? 'Stored on this device' : live ? 'Private Google Sheet' : 'Local demo';
       changeRoute();
     } catch (error) {
       main.innerHTML = '<div class="notice" role="alert">' + esc(error.message) + '</div>';
