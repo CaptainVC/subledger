@@ -15,13 +15,17 @@ test('monthly recurrences recover the 29th, 30th and 31st after clamping', () =>
       start, '2024-02-29', '2024-03-' + day, '2024-04-' + Math.min(day,30)
     ]);
   }
-  const item = sub({ renewal:'2025-02-28', anchor:31 });
+  const item = sub({ renewal:'2025-02-28' });
   assert.deepEqual(dates(item,'2025-02-01','2025-04-01'),['2025-02-28','2025-03-31']);
+  const moved = sub({ renewal:'2025-02-15' });
+  assert.deepEqual(dates(moved,'2025-02-01','2025-04-01'),['2025-02-15','2025-03-15']);
 });
 
 test('annual leap-day recurrence keeps its anchor and falls back in non-leap years', () => {
   assert.deepEqual(dates(sub({ start:'2024-02-29', plan:'annual' }),'2024-01-01','2029-01-01'),
     ['2024-02-29','2025-02-28','2026-02-28','2027-02-28','2028-02-29']);
+  const next = sub({ start:'2024-02-29', renewal:'2025-02-28', plan:'annual' });
+  assert.deepEqual(dates(next,'2027-01-01','2029-01-01'),['2027-02-28','2028-02-29']);
   assert.throws(() => Ledger.date('2025-02-29'), /valid date/);
 });
 

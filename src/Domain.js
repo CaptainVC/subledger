@@ -181,9 +181,10 @@ var Ledger = (() => {
     if (!projectedStatus(item) || from >= until) return [];
     const oneTime = ['prepaid','lifetime'].includes(item.plan);
     const seed = oneTime ? item.start : item.renewal || item.start;
-    const anchor = item.anchor || day(seed);
     const unit = cadence(item);
     const trial = item.plan === 'free-trial';
+    const clampedStart = unit.months && !trial && seed === addMonths(seed, 0, day(item.start));
+    const anchor = item.anchor || (clampedStart ? day(item.start) : day(seed));
     const result = [];
     // Jump directly near the beginning of the requested window.
     const monthsBetween = (Number(from.slice(0,4)) - Number(seed.slice(0,4))) * 12 + Number(from.slice(5,7)) - Number(seed.slice(5,7));
