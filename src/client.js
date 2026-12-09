@@ -340,76 +340,120 @@
       .sort((a,b) => b.date.localeCompare(a.date)).map(row => '<div class="list-row"><div><strong>' + esc(row.label + ' · ' + money(row.amount / 100, editItem.currency)) + '</strong><small>' + esc(row.date + (row.note ? ' · ' + row.note : '')) + '</small></div>' +
       action('remove-history','','x','icon-button','aria-label="Remove ' + esc(row.label) + '" data-type="' + row.type + '" data-key="' + esc(row.key) + '"') + '</div>').join('') || '<small>No price changes, payments or refunds recorded.</small>';
   }
+  const commonPeriods = [['weekly','Weekly'],['monthly','Monthly'],['annual','Yearly']];
+
+  function editorLabel(label, icon, tone = '') {
+    return '<span class="editor-label"><span class="editor-glyph ' + tone + '">' + i(icon) + '</span>' + label + '</span>';
+  }
+
   function showEditor(item = makeItem(), existing = false, advanced = false) {
     editItem = { ...item, prices:[...item.prices], payments:[...item.payments] };
-    const catalog = CATALOG.map((entry,index) => action('catalog','','','secondary','data-index="' + index + '"').replace('</button>', service(entry) + esc(entry.name) + '</button>')).join('');
+    const periods = [...commonPeriods, ['other','Other']];
+    const knownPeriod = commonPeriods.some(([key]) => key === item.plan);
+    const otherPeriods = Ledger.plans.filter(plan => !commonPeriods.some(([key]) => key === plan));
     const categories = [...new Set([...Ledger.categories, ...data.subscriptions.map(row => row.category), item.category])];
-    dialog.innerHTML = '<form id="subscription-form"><div class="dialog-head"><div class="editor-title">' + (existing ? service(item) : '') + '<div><h2 id="dialog-title">' + (existing ? esc(item.name) : 'Add subscription') + '</h2>' + (existing ? '<span class="badge ' + item.status + '">' + cap(item.status) + '</span>' : '') + '</div></div>' +
-      action('close','','x','icon-button','aria-label="Close editor"') + '</div><div class="dialog-body">' +
-      (!existing ? '<h3>Service catalog</h3><div class="catalog">' + catalog + '</div>' : '') +
-      '<div class="form-grid">' +
-      input('name','Service name',item.name,'required maxlength="120" placeholder="e.g. Netflix"') +
-      input('amount', existing && item.prices.length ? 'Initial price' : 'Amount', existing || item.name ? item.amount / 100 : '', 'required inputmode="decimal" placeholder="0.00"') +
-      select('plan','Billing cycle', Ledger.plans.map(plan => [plan,labels[plan]]), item.plan) +
-      input('start','Start date',item.start,'type="date" required') +
-      '<div class="full form-grid" id="plan-fields"></div></div>' +
-      '<details id="advanced"' + (advanced ? ' open' : '') + '><summary>Advanced settings</summary><div class="form-grid">' +
+    const currencies = [...new Set([item.currency, data.settings.currency, 'INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'])];
+    const amountLabel = existing && item.prices.length ? 'Initial price' : 'Price';
+    const title = existing ? esc(item.name) : 'Add subscription';
+    const dateRow = (name, label, value, required = false) => '<label class="editor-row editor-inline">' + editorLabel(label, 'calendar-days', 'date-glyph') +
+      '<input type="date" name="' + name + '" value="' + esc(value) + '"' + (required ? ' required' : '') + '></label>';
+    dialog.innerHTML = '<form id="subscription-form"><header class="dialog-head"><div class="editor-toolbar">' +
+      action('close','','x','icon-button editor-close','aria-label="Close editor"') +
+      '<button class="primary editor-save" type="submit">' + i('check') + '<span>Save <span class="sr-only">subscription</span></span></button></div>' +
+      '<div class="editor-heading"><h2 id="dialog-title" tabindex="-1">' + title + '</h2>' +
+      (existing ? '<span class="badge ' + item.status + '">' + cap(item.status) + '</span>' : '') +
+      '</div><p class="form-message" id="form-message" role="alert"></p></header><div class="dialog-body">' +
+      '<div class="editor-group">' +
+      '<label class="editor-row editor-service">' + editorLabel('Service name','layers-3') +
+      '<input name="name" value="' + esc(item.name) + '" placeholder="e.g. Netflix" required maxlength="120" list="service-names"></label>' +
+      '<div class="editor-row editor-inline"><label for="editor-amount">' + editorLabel(amountLabel,'wallet','price-glyph') + '</label>' +
+      '<div class="editor-price"><input id="editor-amount" name="amount" value="' + esc(existing || item.name ? item.amount / 100 : '') + '" required inputmode="decimal" placeholder="0.00">' +
+      '<input aria-label="Currency" name="currency" value="' + esc(item.currency) + '" required pattern="[A-Za-z]{3}" maxlength="3" list="editor-currencies" autocapitalize="characters" spellcheck="false"></div></div>' +
+      '<div class="editor-row"><fieldset class="period-picker"><legend>' + editorLabel('Billing period','repeat-2','period-glyph') + '</legend>' +
+      '<div class="editor-segments">' + periods.map(([key,label]) => '<label><input type="radio" name="billing" value="' + key + '"' +
+        ((knownPeriod ? item.plan : 'other') === key ? ' checked' : '') + '><span>' + label + '</span></label>').join('') + '</div></fieldset>' +
+      '<fieldset id="other-period" class="editor-subfields">' + select('otherPlan','Other billing period',otherPeriods.map(plan => [plan,labels[plan]]),knownPeriod ? 'quarterly' : item.plan) + '</fieldset>' +
+      '<fieldset id="custom-period" class="editor-subfields form-grid">' +
+      input('interval','Repeat every',item.interval || 1,'type="number" min="1" max="730" required') +
+      select('unit','Interval unit',[['day','Days'],['week','Weeks'],['month','Months'],['year','Years']],item.unit || 'month') + '</fieldset></div>' +
+      dateRow('start','Start date',item.start,true) +
+      '<fieldset id="trial-period">' + dateRow('trialExpiry','Trial expires',item.plan === 'free-trial' ? item.renewal : '',true) +
+      '<div class="editor-row">' + check('convert','Converts to a paid monthly plan',item.convert) + '</div></fieldset>' +
+      '<fieldset id="end-period">' + dateRow('end','Term end date',item.end) + '</fieldset>' +
+      '</div><datalist id="service-names">' + CATALOG.map(entry => '<option value="' + esc(entry.name) + '"></option>').join('') + '</datalist>' +
+      '<datalist id="editor-currencies">' + currencies.map(code => '<option value="' + esc(code) + '"></option>').join('') + '</datalist>' +
+      '<div class="editor-group editor-options">' +
+      (['active','paused'].includes(item.status) ? '<label class="editor-row editor-inline editor-status">' + editorLabel('Active','power','price-glyph') +
+        '<input type="checkbox" role="switch" name="active"' + (item.status === 'active' ? ' checked' : '') + '></label>' : '') +
+      '<label class="editor-row editor-inline editor-method">' + editorLabel('Payment method','credit-card') +
+      '<input name="method" value="' + esc(item.method) + '" maxlength="100" placeholder="Optional"></label>' +
+      '<details id="advanced" class="editor-details"' + (advanced ? ' open' : '') + '><summary>More details</summary><div class="form-grid">' +
+      '<fieldset id="next-period" class="full">' + input('renewal','First or next billing date',item.plan === 'free-trial' ? '' : item.renewal,'type="date"') + '</fieldset>' +
       input('website','Website',item.website,'type="url" maxlength="400" placeholder="https://example.com"') +
-      input('currency','Currency',item.currency,'required pattern="[A-Za-z]{3}" maxlength="3"') +
       input('category','Category',item.category,'maxlength="70" list="categories"') +
       '<datalist id="categories">' + categories.map(category => '<option value="' + esc(category) + '"></option>').join('') + '</datalist>' +
       input('beneficiary','Beneficiary',item.beneficiary,'maxlength="100" placeholder="e.g. Family"') +
       input('payer','Payer',item.payer,'maxlength="100" placeholder="e.g. Self"') +
       input('owner','Account owner',item.owner,'maxlength="100"') +
-      input('method','Payment method nickname',item.method,'maxlength="100" placeholder="e.g. UPI AutoPay"') +
       input('tags','Tags',item.tags,'maxlength="250" placeholder="e.g. streaming, family"') +
       input('cancel','Cancellation date',item.cancel,'type="date"') +
       check('auto','Automatically renews',item.auto) +
       '<label class="field full"><span>Notes</span><textarea name="notes" maxlength="2500" rows="2">' + esc(item.notes) + '</textarea></label>' +
       '<div class="settings-row full"><span id="edit-icon">' + service(item) + '</span>' +
       action('icon','Upload icon','upload') + (local ? '' : action('discover','Find favicon','image')) + action('remove-icon','Remove icon','x') +
-      '<input type="file" id="icon-file" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon" hidden></div></div></details>' +
-      (existing ? '<details><summary>Price, payment and refund history</summary><div class="history-form">' +
+      '<input type="file" id="icon-file" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon" hidden></div></div></details></div>' +
+      (existing ? '<div class="editor-group editor-options"><details class="editor-details"><summary>Price, payment and refund history</summary><div class="history-form">' +
       select('historyType','Entry type',[['payment','Payment'],['refund','Refund'],['price','Price change']],'payment') +
       input('historyDate','Date',at,'type="date"') + input('historyAmount','Amount','','inputmode="decimal" placeholder="0.00"') +
       action('history','Add entry','plus') + '</div><div class="history-form">' + input('historyNote','Memo (optional)','','maxlength="300"') + '</div><div class="history-list" id="history-list">' + historyMarkup() + '</div></details>' +
-      '<details><summary>Manage subscription</summary><div class="row-actions wrap">' +
+      '<details class="editor-details"><summary>Manage subscription</summary><div class="row-actions wrap">' +
       action('duplicate','Duplicate','copy') + (item.status === 'active' ? action('pause','Pause','pause') + action('cancel','Cancel subscription','ban') : action('resume','Resume','play')) +
       (item.status !== 'archived' ? action('archive','Archive','archive') : '') + action('delete','Delete','trash-2','secondary danger') +
-      '</div></details>' : '') +
-      '</div><div class="dialog-foot"><span class="form-message" id="form-message" role="alert"></span><div class="row-actions">' + action('close','Close','') +
-      '<button class="primary" type="submit">' + i('check') + ' Save subscription</button></div></div></form>';
-    updatePlan(item);
+      '</div></details></div>' : '') + '</div></form>';
+    updatePlan($('#subscription-form'));
     if (!dialog.open) dialog.showModal();
     refreshIcons(dialog);
-    dialog.querySelector(compactLayout.matches ? '[data-action=close]' : '[name=name]').focus();
+    $('#dialog-title').focus({ preventScroll:true });
   }
-  function updatePlan(values) {
-    const plan = values.plan;
-    const oneTime = ['prepaid','lifetime'].includes(plan);
+
+  function selectedPlan(form) {
+    const period = form.elements.billing.value;
+    return period === 'other' ? form.elements.otherPlan.value : period;
+  }
+
+  function updatePlan(form) {
+    const plan = selectedPlan(form);
     const trial = plan === 'free-trial';
     const fixed = plan === 'fixed-term';
-    const nextBilling = trial ? 'Trial expires' : 'First or next billing date';
-    $('#plan-fields').innerHTML = [
-      !oneTime ? input('renewal',nextBilling,values.renewal,'type="date"' + (trial ? ' required' : '')) : '',
-      fixed ? input('end','Term end date',values.end,'type="date" required') : '',
-      plan === 'prepaid' ? input('end','Coverage ends (optional)',values.end,'type="date"') : '',
-      trial ? check('convert','Converts to a paid monthly plan',values.convert) : '',
-      plan === 'custom' ? input('interval','Repeat every',values.interval || 1,'type="number" min="1" max="730" required') +
-        select('unit','Interval unit',[['day','Days'],['week','Weeks'],['month','Months'],['year','Years']],values.unit || 'month') : ''
-    ].join('');
+    const oneTime = ['prepaid','lifetime'].includes(plan);
+    for (const [id, visible] of Object.entries({
+      'other-period': form.elements.billing.value === 'other',
+      'custom-period': plan === 'custom',
+      'trial-period': trial,
+      'end-period': fixed || plan === 'prepaid',
+      'next-period': !oneTime && !trial
+    })) {
+      const fields = $('#' + id);
+      fields.hidden = !visible;
+      fields.disabled = !visible;
+    }
+    form.elements.end.required = fixed;
+    $('#end-period .editor-label').lastChild.textContent = fixed ? 'Term end date' : 'Coverage ends';
+    if (trial && !form.elements.amount.value) form.elements.amount.value = '0';
   }
+
   function draft() {
     const form = $('#subscription-form');
     const values = Object.fromEntries(new FormData(form));
-    const { historyType, historyDate, historyAmount, historyNote, ...fields } = values;
-    const website = fields.website.trim();
+    const { billing, otherPlan, active, trialExpiry, historyType, historyDate, historyAmount, historyNote, ...fields } = values;
+    const plan = selectedPlan(form);
+    const renewal = plan === 'free-trial' ? trialExpiry : fields.renewal || '';
+    const status = form.elements.active ? active === 'on' ? 'active' : 'paused' : editItem.status;
     return {
-      ...editItem, ...fields, website, amount: Ledger.toMinor(fields.amount),
-      currency: fields.currency.toUpperCase(), auto: fields.auto === 'on', convert: fields.convert === 'on',
-      interval:Number(fields.interval || 1), unit:fields.unit || 'month',
-      end: fields.end || '', renewal:fields.renewal || '',
-      anchor: (fields.renewal || '') === (editItem.renewal || '') ? editItem.anchor : null
+      ...editItem, ...fields, plan, renewal, status, website:fields.website.trim(), amount:Ledger.toMinor(fields.amount),
+      currency:fields.currency.trim().toUpperCase(), auto:fields.auto === 'on', convert:fields.convert === 'on',
+      interval:Number(fields.interval || 1), unit:fields.unit || 'month', end:fields.end || '',
+      anchor:renewal === (editItem.renewal || '') ? editItem.anchor : null
     };
   }
   const editorError = message => { $('#form-message').textContent = message; };
@@ -504,7 +548,7 @@
     await save({ type:restore ? 'restore' : 'merge', data:snapshot }, 'Backup restored');
   }
   async function handleAction(button) {
-    const { action: command, id, index, date, type, key } = button.dataset;
+    const { action: command, id, date, type, key } = button.dataset;
     if (!data || busy) return;
     if (command === 'spend-period') {
       spendPeriod = button.dataset.period;
@@ -556,14 +600,6 @@
     }
     editorError('');
     const form = $('#subscription-form');
-    if (command === 'catalog') {
-      const entry = CATALOG[Number(index)];
-      form.elements.name.value = entry.name;
-      form.elements.website.value = 'https://' + entry.domain;
-      form.elements.category.value = entry.category;
-      form.elements.amount.focus();
-      return;
-    }
     if (command === 'icon') { $('#icon-file').click(); return; }
     if (command === 'remove-icon') { editItem.skipIcon = true; updateIcon(''); return; }
     if (command === 'discover') {
@@ -642,11 +678,7 @@
   document.addEventListener('change', async event => {
     const element = event.target;
     try {
-      if (element.name === 'plan') {
-        const values = Object.fromEntries(new FormData(element.form));
-        if (values.plan === 'free-trial' && !values.amount) element.form.elements.amount.value = '0';
-        updatePlan({ ...editItem, ...values, convert:values.convert === 'on' || editItem.convert });
-      }
+      if (element.name === 'billing' || element.name === 'otherPlan') updatePlan(element.form);
       if (element.id === 'chart-period') { chartPeriod = Number(element.value); render(); $('#chart-period').focus(); }
       if (element.id === 'dimension') { dimension = element.value; render(); $('#dimension').focus(); }
       const filterName = { 'status-filter':'status', 'category-filter':'category', 'sort-filter':'sort' }[element.id];

@@ -11,3 +11,5 @@ Desktop uses a left rail with five destinations and a persistent add action in t
 | Settings | Theme and currency → optional rates → reminder mode and lead time → import, export and restore |
 
 Add opens a modal with service name, catalog, amount, cadence and start date. Advanced fields expand in place. Selecting a row opens the same editor with history and lifecycle controls. Forms use labels, native date inputs and keyboard-operable dialogs. Confirm permanent deletion and replacement restore. Empty states explain how to add a first record. Sample data gets an explicit demo badge.
+
+The subscription editor groups service name, price and currency, billing period, and start date into a single-column form. Its period control exposes weekly, monthly, and annual billing directly. Other plans reveal their required fields. Service suggestions appear as text while typing, and optional dates, classifications, and icon uploads live under More details.
