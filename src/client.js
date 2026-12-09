@@ -123,11 +123,16 @@
       busy = false;
     }
   }
-  function service(item) {
-    const known = CATALOG.find(entry => item.name.toLowerCase() === entry.name.toLowerCase() || Ledger.host(item.website || '') === entry.domain);
+  function service(item, eager = false) {
     if (item.icon) return '<span class="service-icon"><img alt="" src="' + esc(item.icon) + '"></span>';
-    if (known) return '<span class="service-icon" style="color:' + known.color + ';background:' + known.background + '"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + known.path + '"></path></svg></span>';
-    return '<span class="service-icon" aria-hidden="true">' + esc(item.name.slice(0, 2).toUpperCase()) + '</span>';
+    const host = Ledger.host(item.website || '');
+    const known = CATALOG.find(entry => item.name.toLowerCase() === entry.name.toLowerCase() || host === entry.domain);
+    const colors = known ? ' style="color:' + known.color + ';background:' + known.background + '"' : '';
+    const mark = known ? '<svg viewBox="0 0 24 24"><path d="' + known.path + '"></path></svg>' : esc(item.name.slice(0, 2).toUpperCase());
+    const favicon = local && host
+      ? '<img class="website-favicon" alt="" loading="' + (eager ? 'eager' : 'lazy') + '" referrerpolicy="no-referrer" data-favicon-host="' + esc(host) + '" src="https://' + esc(host) + '/favicon.ico">'
+      : '';
+    return '<span class="service-icon" aria-hidden="true"' + colors + '><span class="service-mark">' + mark + '</span>' + favicon + '</span>';
   }
   const empty = (icon, text) => '<div class="empty">' + i(icon) + esc(text) + '</div>';
   const action = (name, label, icon, style = 'secondary', extra = '') => '<button type="button" class="' + style + '" data-action="' + name + '" ' + extra + '>' + (icon ? i(icon) : '') + (label ? esc(label) : '') + '</button>';
@@ -424,11 +429,12 @@
       optionField('payer',item.payer) +
       optionField('owner',item.owner) +
       input('tags','Tags',item.tags,'maxlength="250" placeholder="e.g. streaming, family"') +
-      input('cancel','Cancellation date',item.cancel,'type="date"') +
-      check('auto','Automatically renews',item.auto) +
+      '<div class="full">' + input('cancel','Cancellation date',item.cancel,'type="date"') + '</div>' +
+      '<div class="full editor-renewal">' + check('auto','Automatically renews',item.auto) + '</div>' +
       '<label class="field full"><span>Notes</span><textarea name="notes" maxlength="2500" rows="2">' + esc(item.notes) + '</textarea></label>' +
-      '<div class="settings-row full"><span id="edit-icon">' + service(item) + '</span>' +
-      action('icon','Upload icon','upload') + (local ? '' : action('discover','Find favicon','image')) + action('remove-icon','Remove icon','x') +
+      '<div class="settings-row full"><span id="edit-icon">' + service(item, true) + '</span>' +
+      action('icon','Upload icon','upload') + (local ? '' : action('discover','Find favicon','image')) +
+      action('remove-icon',local ? 'Remove upload' : 'Remove icon','x','secondary',local && !item.icon ? 'hidden' : '') +
       '<input type="file" id="icon-file" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon" hidden></div></div></details></div>' +
       (existing ? '<div class="editor-group editor-options"><details class="editor-details"><summary>Price, payment and refund history</summary><div class="history-form">' +
       select('historyType','Entry type',[['payment','Payment'],['refund','Refund'],['price','Price change']],'payment') +
@@ -505,7 +511,7 @@
     editorError('');
     let item = Ledger.subscription(draft());
     const hasKnownIcon = CATALOG.some(entry => entry.name.toLowerCase() === item.name.toLowerCase() || entry.domain === Ledger.host(item.website));
-    if (item.website && !hasKnownIcon && !item.icon && !editItem.skipIcon) {
+    if (live && item.website && !hasKnownIcon && !item.icon && !editItem.skipIcon) {
       busy = true;
       const button = form.querySelector('[type=submit]');
       button.disabled = true;
@@ -534,7 +540,8 @@
   function updateIcon(value) {
     editItem.icon = value;
     const form = $('#subscription-form');
-    $('#edit-icon').innerHTML = service({ ...editItem, name: form.elements.name.value, website: form.elements.website.value });
+    $('#edit-icon').innerHTML = service({ ...editItem, name: form.elements.name.value, website: form.elements.website.value }, true);
+    if (local) dialog.querySelector('[data-action="remove-icon"]').hidden = !value;
   }
   function historyAdd() {
     const form = $('#subscription-form');
@@ -721,9 +728,27 @@
     $('#subscription-results').innerHTML = subscriptionResults(summary);
     refreshIcons(main);
   });
+  if (local) {
+    document.addEventListener('load', event => {
+      const image = event.target;
+      if (image.matches?.('.website-favicon')) image.classList.add('favicon-ready');
+    }, true);
+    document.addEventListener('error', event => {
+      const image = event.target;
+      if (!image.matches?.('.website-favicon') || !image.isConnected) return;
+      const { faviconHost } = image.dataset;
+      if (faviconHost && navigator.onLine) {
+        delete image.dataset.faviconHost;
+        image.src = 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(faviconHost) + '&sz=64';
+      } else {
+        image.remove();
+      }
+    }, true);
+  }
   document.addEventListener('change', async event => {
     const element = event.target;
     try {
+      if (local && element.name === 'website') updateIcon(editItem.icon || '');
       if (element.name === 'billing' || element.name === 'otherPlan') updatePlan(element.form);
       if (element.dataset.optionPicker) {
         const input = element.form.elements[element.dataset.optionPicker];

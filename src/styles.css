@@ -629,6 +629,7 @@ main:focus {
   display: block;
 }
 .service-icon {
+  position: relative;
   width: 35px;
   height: 35px;
   flex: none;
@@ -650,6 +651,24 @@ main:focus {
 .service-icon svg {
   fill: currentColor;
   stroke: none;
+}
+.service-mark {
+  display: grid;
+  place-items: center;
+}
+.service-icon .website-favicon {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  opacity: 0;
+}
+.service-icon .favicon-ready {
+  opacity: 1;
+}
+.service-icon:has(.favicon-ready) .service-mark {
+  visibility: hidden;
 }
 .table-panel {
   padding-bottom: 3px;
@@ -1770,6 +1789,22 @@ details > .row-actions {
 .editor-details > .form-grid,
 .editor-details > .row-actions {
   margin-top: 2px;
+}
+.editor-details .field input[type="date"] {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.editor-details .field input[type="date"]::-webkit-date-and-time-value {
+  min-width: 0;
+  text-align: start;
+}
+.editor-renewal .check {
+  min-height: 40px;
+}
+.editor-renewal input {
+  flex: none;
 }
 dialog input,
 dialog select,
