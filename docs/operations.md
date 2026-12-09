@@ -11,6 +11,16 @@
 
 The deployment requires Google to supply the exact owner address to the application. A blank or mismatched Google session is denied. If you encounter this, verify the selected account, deployment settings, sheet ownership and the account that ran setup. Do not change the web app to public access.
 
+## Open on iPhone
+
+1. After deployment, copy the `/exec` web app URL to your iPhone using a private channel.
+2. Open the URL directly in Safari and sign in with the Google account that ran `setup`. Use a regular Safari tab for the first sign-in.
+3. Add a temporary subscription on iPhone. Open the same `/exec` URL on desktop and confirm it shows the record. Delete the temporary record once the check passes.
+4. To pin the app, tap Safari’s **Share → Add to Home Screen → Add**. If iOS shows **Open as Web App**, you can enable it to launch in its own window.
+5. If a Home Screen launch asks you to sign in again, use the same owner account. If sign-in loops in the Home Screen window, use the original Safari URL or add the shortcut with **Open as Web App** turned off when that option is available.
+
+The iPhone and desktop use the same private Sheet. Calendar and email reminders run in Apps Script while the app is closed.
+
 ## Updates
 
 Export JSON before updating. Build the new version, replace the same three source files and manifest, and save. Deploy via **Deploy → Manage deployments → Edit → New version** to retain the deployment URL. The runtime validates and migrates supported snapshots on load. Run **setup** again if the trigger is missing or Google prompts for a new permission. For rollback, select the prior deployment version. If the schema changed, use the matching pre-update backup in a compatible version.
