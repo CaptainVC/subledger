@@ -1,0 +1,592 @@
+(() => {
+  'use strict';
+  const $ = selector => document.querySelector(selector);
+  const main = $('#main');
+  const dialog = $('#editor');
+  const live = typeof google !== 'undefined' && Boolean(google.script?.run);
+  const storageKey = 'subledger.demo.v2';
+  const routes = {
+    overview: ['Overview','layout-dashboard'], subscriptions: ['Subscriptions','layers-3'],
+    calendar: ['Calendar','calendar-days'], insights: ['Insights','chart-no-axes-combined'], settings: ['Settings','settings-2']
+  };
+  const labels = {
+    monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual', weekly: 'Weekly', custom: 'Custom interval',
+    'fixed-term': 'Fixed-term', prepaid: 'Prepaid', lifetime: 'Lifetime', 'free-trial': 'Free trial',
+    category: 'Category', beneficiary: 'Beneficiary', payer: 'Payer', method: 'Payment method'
+  };
+  const subtitles = {
+    overview: 'Your subscriptions and recurring expenses, at a glance.',
+    subscriptions: 'Manage plans, renewals and payment history.',
+    calendar: 'See exactly when your subscriptions are due.',
+    insights: 'Understand where your recurring spend goes.',
+    settings: 'Manage preferences, reminders and your data.'
+  };
+  let data, at, sheetUrl, chart, editItem, toastTimer, busy = false;
+  let route = 'overview', month, selected, dimension = 'category', chartPeriod = 12;
+  const filter = { search: '', status: '', category: '', sort: 'name' };
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
+  const i = icon => '<i data-lucide="' + icon + '" aria-hidden="true"></i>';
+  const cap = value => value[0].toUpperCase() + value.slice(1);
+  const uuid = () => crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+  const money = (value, currency = data.settings.currency) => new Intl.NumberFormat('en-IN', {
+    style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2
+  }).format(value);
+  const dateLabel = (value, options = { day:'numeric', month:'short' }) => value ? new Intl.DateTimeFormat('en-IN', { ...options, timeZone:'UTC' }).format(new Date(value + 'T00:00:00Z')) : '—';
+  const now = () => Ledger.today(data.settings.timezone);
+  const rpc = (name, ...args) => new Promise((resolve, reject) => {
+    google.script.run.withSuccessHandler(resolve).withFailureHandler(error => reject(new Error(error.message || 'The server request failed.')))[name](...args);
+  });
+
+  function demo() {
+    const data = Ledger.blank();
+    const today = Ledger.today(data.settings.timezone);
+    const examples = [
+      ['Netflix',649,'monthly',2,'HDFC Credit Card','Personal'],
+      ['Spotify',119,'monthly',5,'UPI AutoPay','Personal'],
+      ['Google One',1300,'annual',9,'HDFC Credit Card','Family'],
+      ['Notion',850,'monthly',13,'Visa Debit Card','Work'],
+      ['YouTube Premium',149,'monthly',17,'UPI AutoPay','Personal'],
+      ['iCloud+',75,'monthly',22,'Apple Account','Personal'],
+      ['Canva',2999,'annual',69,'HDFC Credit Card','Work'],
+      ['GitHub',499,'monthly',25,'Visa Debit Card','Work']
+    ];
+    data.subscriptions = examples.map(([name, amount, plan, offset, method, beneficiary], index) => {
+      const service = CATALOG.find(item => item.name === name);
+      const renewal = Ledger.addDays(today, offset);
+      return Ledger.subscription({
+        id: 'sample-' + index, name, amount: amount * 100, plan, website:'https://' + service.domain,
+        category: service.category, renewal, start:Ledger.addMonths(renewal, -12), beneficiary, method, payer:'Self'
+      });
+    });
+    return data;
+  }
+  const getDemo = () => {
+    const raw = localStorage.getItem(storageKey);
+    return raw ? Ledger.migrate(JSON.parse(raw)) : demo();
+  };
+  function refreshIcons(root = document) {
+    lucide.createIcons({ root });
+  }
+  function bootstrapTheme() {
+    const dark = data.settings.theme === 'dark' || data.settings.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    const button = $('.theme-toggle');
+    button.innerHTML = i(dark ? 'sun' : 'moon') + '<span>' + (dark ? 'Light mode' : 'Dark mode') + '</span>' + i('chevron-right');
+    $('.mobile-theme').innerHTML = i(dark ? 'sun' : 'moon');
+  }
+  function notify(message) {
+    clearTimeout(toastTimer);
+    $('#toast').textContent = message;
+    toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 6000);
+  }
+  async function save(command, message, onError) {
+    if (busy) return false;
+    busy = true;
+    const active = document.activeElement;
+    const button = active?.closest('button');
+    if (button) button.disabled = true;
+    try {
+      const request = { ...command, revision: data.revision };
+      let result;
+      if (live) result = await rpc('saveLedger', request);
+      else {
+        const current = getDemo();
+        if (current.revision !== request.revision) throw new Error('The ledger changed in another tab. Reload before saving.');
+        result = Ledger.apply(current, request);
+        localStorage.setItem(storageKey, JSON.stringify(result.data));
+      }
+      const formerZone = data.settings.timezone;
+      data = result.data;
+      if (formerZone !== data.settings.timezone) {
+        at = now();
+        month = at.slice(0,7) + '-01';
+        selected = at;
+      }
+      notify(result.message || message || 'Saved');
+      if (dialog.open) dialog.close();
+      render();
+      if (active?.id) document.getElementById(active.id)?.focus();
+      return true;
+    } catch (error) {
+      if (onError) onError(error.message); else notify(error.message);
+      return false;
+    } finally {
+      if (button) button.disabled = false;
+      busy = false;
+    }
+  }
+  function service(item) {
+    const known = CATALOG.find(entry => item.name.toLowerCase() === entry.name.toLowerCase() || Ledger.host(item.website || '') === entry.domain);
+    if (item.icon) return '<span class="service-icon"><img alt="" src="' + esc(item.icon) + '"></span>';
+    if (known) return '<span class="service-icon" style="color:' + known.color + ';background:' + known.background + '"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + known.path + '"></path></svg></span>';
+    return '<span class="service-icon" aria-hidden="true">' + esc(item.name.slice(0, 2).toUpperCase()) + '</span>';
+  }
+  const empty = (icon, text) => '<div class="empty">' + i(icon) + esc(text) + '</div>';
+  const action = (name, label, icon, style = 'secondary', extra = '') => '<button type="button" class="' + style + '" data-action="' + name + '" ' + extra + '>' + (icon ? i(icon) : '') + (label ? esc(label) : '') + '</button>';
+  const openLink = (to, label) => '<a class="text-button" href="#' + to + '" target="_self">' + label + ' ' + i('arrow-right') + '</a>';
+  function heading() {
+    return '<div class="heading"><div><h1>' + routes[route][0] + '</h1><p>' + subtitles[route] + '</p></div>' + (route === 'overview' ? '<span class="date-chip">' + i('calendar-days') + esc(dateLabel(at, { day:'numeric',month:'long',year:'numeric' })) + '</span>' : '') + '</div>';
+  }
+  function metric(icon, kind, label, value, detail) {
+    return '<article class="metric ' + kind + '"><span class="metric-icon ' + kind + '">' + i(icon) + '</span><span class="metric-label">' + label + '</span><strong class="metric-value">' + esc(value) + '</strong><small>' + esc(detail) + '</small></article>';
+  }
+  function warnings(summary) {
+    return summary.missing.length ? '<p class="notice">Add reporting rates in Settings to include ' + esc(summary.missing.join(', ')) + ' in totals.</p>' : '';
+  }
+  function lines(events) {
+    return events.length ? '<div class="upcoming-list">' + events.map(event => '<div class="upcoming-row"><button class="service-label table-service" data-action="edit" data-id="' + esc(event.item.id) + '">' + service(event.item) + '<span class="service-copy"><strong>' + esc(event.item.name) + '</strong><small>' + esc(event.kind === 'trial' ? 'Trial ends' : event.manual ? 'Manual renewal' : event.kind === 'upfront' ? 'Upfront payment' : 'Auto-renews') + '</small></span></button><span class="line-amount"><strong>' + esc(event.amount ? money(event.amount / 100, event.item.currency) : 'Free') + '</strong><small>' + esc(event.paid ? 'Paid · ' + dateLabel(event.date) : event.remaining < event.amount ? money(event.remaining / 100,event.item.currency) + ' left · ' + dateLabel(event.date) : dateLabel(event.date)) + '</small></span></div>').join('') + '</div>' : empty('calendar-check','No scheduled charges in this period.');
+  }
+  function table(items, summary) {
+    if (!items.length) return empty('layers-3', data.subscriptions.length ? 'No subscriptions match these filters.' : 'Add your first subscription to start tracking.');
+    const next = new Map();
+    for (const event of summary.upcoming) if (!next.has(event.item.id)) next.set(event.item.id, event.date);
+    return '<div class="table-scroll"><table><thead><tr><th scope="col">Service</th><th scope="col">Category</th><th scope="col">Billing cycle</th><th scope="col">Amount</th><th scope="col">Next renewal</th><th scope="col">Status</th></tr></thead><tbody>' + items.map(item =>
+      '<tr><td><button class="service-label table-service" data-action="edit" data-id="' + esc(item.id) + '">' + service(item) + '<span class="service-copy"><strong>' + esc(item.name) + '</strong><small>' + esc(item.beneficiary || (['prepaid','lifetime'].includes(item.plan) ? 'Upfront payment' : item.auto ? 'Automatic renewal' : 'Manual renewal')) + '</small></span></button></td><td>' + esc(item.category) + '</td><td>' + labels[item.plan] + '</td><td><strong>' + esc(money(Ledger.price(item, at) / 100, item.currency)) + '</strong></td><td>' + esc(dateLabel(next.get(item.id))) + '</td><td><span class="badge ' + item.status + '">' + cap(item.status) + '</span></td></tr>'
+    ).join('') + '</tbody></table></div>';
+  }
+  function chartMarkup() {
+    return '<div class="chart-wrap"><canvas id="spending-chart" role="img" aria-label="Projected cash outflow by month" aria-describedby="chart-data"></canvas></div><div id="chart-data" class="sr-only"></div>';
+  }
+  function overview(summary) {
+    const next = summary.upcoming.filter(event => !event.paid && event.date < Ledger.addDays(at, 30));
+    return warnings(summary) + '<section class="metrics" aria-label="Ledger summary">' +
+      metric('wallet','hero','Monthly spending',money(summary.normalized),'Normalized monthly cost') +
+      metric('trending-up','purple','Annual estimate',money(summary.normalized * 12),'Normalized yearly cost') +
+      metric('layers-3','green','Active subscriptions',summary.active,'Currently active') +
+      metric('calendar-clock','orange','Upcoming renewals',next.length,'In the next 30 days') +
+      '</section><div class="dashboard-grid"><section class="panel chart-panel"><div class="panel-head"><div><h2>Projected spending</h2><p>Scheduled cash outflow over the next year</p></div><select id="chart-period" class="chart-tag" aria-label="Chart period">' + option('12','Next 12 months',String(chartPeriod)) + option('6','Next 6 months',String(chartPeriod)) + '</select></div>' + chartMarkup() +
+      '</section><section class="panel"><div class="panel-head"><div><h2>Upcoming renewals</h2><p>Your next scheduled charges</p></div>' + openLink('calendar','Calendar') + '</div>' + lines(next.slice(0,4)) + '</section></div>' +
+      '<section class="panel table-panel"><div class="panel-head"><div><h2>Your subscriptions</h2></div>' + openLink('subscriptions','View all') + '</div>' + table(data.subscriptions.slice(0,5), summary) + '</section>';
+  }
+  function option(value, label, selected) { return '<option value="' + esc(value) + '"' + (value === selected ? ' selected' : '') + '>' + esc(label) + '</option>'; }
+  function filtered(summary) {
+    const text = filter.search.trim().toLowerCase();
+    const next = new Map([...summary.upcoming].reverse().map(event => [event.item.id, event.date]));
+    const select = data.subscriptions.filter(item => (!filter.status || item.status === filter.status) && (!filter.category || item.category === filter.category) &&
+      (!text || [item.name,item.category,item.tags,item.payer,item.beneficiary,item.method,item.owner,item.notes,item.website].some(value => value.toLowerCase().includes(text))));
+    return select.sort((a,b) => {
+      if (filter.sort === 'amount') {
+        const value = item => item.currency === data.settings.currency ? Ledger.price(item, at) : Ledger.price(item, at) * (data.settings.rates[item.currency] || 0);
+        return value(b) - value(a) || a.name.localeCompare(b.name);
+      }
+      if (filter.sort === 'renewal') return (next.get(a.id) || '9999').localeCompare(next.get(b.id) || '9999') || a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name);
+    });
+  }
+  function subscriptions(summary) {
+    return '<div class="filters"><label class="search">' + i('search') + '<input type="search" id="search" aria-label="Search subscriptions" placeholder="Search subscriptions…" value="' + esc(filter.search) + '"></label><select id="status-filter" aria-label="Filter by status">' + option('','All statuses',filter.status) + Ledger.statuses.map(value => option(value,cap(value),filter.status)).join('') + '</select><select id="category-filter" aria-label="Filter by category">' + option('','All categories',filter.category) + [...new Set(data.subscriptions.map(item => item.category))].sort().map(value => option(value,value,filter.category)).join('') + '</select><select id="sort-filter" aria-label="Sort subscriptions">' + option('name','Service name',filter.sort) + option('amount','Highest amount',filter.sort) + option('renewal','Next renewal',filter.sort) + '</select></div><section class="panel table-panel" id="subscription-results" aria-label="Subscriptions">' + table(filtered(summary), summary) + '</section>';
+  }
+  function calendar() {
+    const monthEnd = Ledger.addMonths(month,1);
+    const first = Ledger.addDays(month, -new Date(month + 'T00:00:00Z').getUTCDay());
+    const last = Ledger.addDays(first, 42);
+    const events = data.subscriptions.flatMap(item => Ledger.occurrences(item, first, last)).sort((a,b) => a.item.name.localeCompare(b.item.name));
+    const counts = new Map();
+    for (const event of events) counts.set(event.date, (counts.get(event.date) || 0) + 1);
+    const days = Array.from({ length:42 }, (_, index) => {
+      const date = Ledger.addDays(first, index);
+      const count = counts.get(date) || 0;
+      const style = (date < month || date >= monthEnd ? ' outside' : '') + (date === at ? ' today' : '');
+      return '<button class="calendar-day' + style + '" data-action="day" data-date="' + date + '" aria-pressed="' + (date === selected) + '" aria-label="' + esc(dateLabel(date,{weekday:'long',day:'numeric',month:'long',year:'numeric'})) + (count ? ', ' + count + ' scheduled' : '') + '">' + Ledger.day(date) + '<span>' + (count ? '● ' + count : '') + '</span></button>';
+    });
+    return '<div class="calendar-shell"><section class="panel"><div class="panel-head"><div><h2>' + esc(dateLabel(month,{month:'long',year:'numeric'})) + '</h2><p>Renewals, upfront payments and trial expirations</p></div><div class="row-actions">' + action('prev','', 'chevron-left','icon-button','aria-label="Previous month"') + action('next','', 'chevron-right','icon-button','aria-label="Next month"') + '</div></div><div class="calendar-grid">' + ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => '<span class="day-label">' + day + '</span>').join('') + days.join('') + '</div></section><section class="panel"><div class="panel-head"><div><h2>' + esc(dateLabel(selected,{weekday:'long',day:'numeric',month:'long'})) + '</h2><p>Daily agenda</p></div></div>' + lines(events.filter(event => event.date === selected).map(event => ({ ...event, paid: event.amount > 0 && event.item.payments.filter(payment => payment.type === 'payment' && payment.date === event.date).reduce((total,payment) => total + payment.amount,0) >= event.amount }))) + '</section></div>';
+  }
+  function insights(summary) {
+    const projected = summary.months.reduce((total, bucket) => total + bucket.total, 0);
+    const groups = summary.groups.map(([label, value]) => '<div class="group-row"><span>' + esc(label) + '</span><strong>' + esc(money(value)) + '</strong><div class="group-track"><span style="width:' + Math.min(100, value / summary.normalized * 100) + '%"></span></div></div>').join('');
+    return warnings(summary) + '<section class="metrics" aria-label="Financial totals">' +
+      metric('wallet','hero','Projected cash outflow',money(projected),'From today through the next year') +
+      metric('receipt','purple','Payments this month',money(summary.actual),'Recorded payments') +
+      metric('undo-2','green','Refunds this month',money(summary.refunds),'Recorded refunds') +
+      metric('calculator','orange','Net paid this month',money(summary.actual - summary.refunds),'Payments less refunds') +
+      '</section><div class="dashboard-grid"><section class="panel chart-panel"><div class="panel-head"><div><h2>12-month cash projection</h2><p>Includes planned manual renewals. Payments recorded on a billing date reduce that charge.</p></div></div>' + chartMarkup() +
+      '</section><section class="panel"><div class="panel-head"><div><h2>Spending breakdown</h2><p>Normalized monthly cost</p></div><select id="dimension" aria-label="Breakdown dimension">' + Object.keys(labels).filter(key => ['category','beneficiary','payer','method'].includes(key)).map(key => option(key,labels[key],dimension)).join('') + '</select></div><div class="groups">' + (groups || empty('chart-pie','No recurring spending to break down.')) + '</div></section></div>';
+  }
+  function input(name, label, value, attrs = '') {
+    return '<label class="field"><span>' + label + '</span><input name="' + name + '" value="' + esc(value) + '" ' + attrs + '></label>';
+  }
+  function select(name, label, options, value, attrs = '') {
+    return '<label class="field"><span>' + label + '</span><select name="' + name + '" ' + attrs + '>' + options.map(([key, label]) => option(key,label,value)).join('') + '</select></label>';
+  }
+  function check(name, label, checked) {
+    return '<label class="check"><input type="checkbox" name="' + name + '"' + (checked ? ' checked' : '') + '><span>' + label + '</span></label>';
+  }
+  function settingsScreen() {
+    const prefs = data.settings;
+    return '<div class="settings-grid"><form id="preferences"><section class="panel"><div class="panel-head"><h2>Preferences</h2></div><div class="form-grid">' +
+      select('theme','Appearance',[['light','Light'],['dark','Dark'],['system','System']],prefs.theme) +
+      input('currency','Reporting currency',prefs.currency,'required pattern="[A-Za-z]{3}" maxlength="3"') +
+      input('timezone','Timezone',prefs.timezone,'required maxlength="80" list="timezones"') + '<datalist id="timezones"><option>Asia/Kolkata</option><option>UTC</option><option>America/New_York</option><option>Europe/London</option></datalist>' +
+      '<label class="field"><span>Exchange rates</span><textarea name="rates" rows="2" placeholder="USD=85">' + esc(Object.entries(prefs.rates).map(([code,rate]) => code + '=' + rate).join('\n')) + '</textarea></label></div><p>Enter one rate per line as USD=85. Each rate is the reporting currency per unit of the foreign currency.</p></section>' +
+      '<section class="panel"><div class="panel-head"><h2>Renewal reminders</h2></div><div class="form-grid">' +
+      select('reminder','Delivery',[['off','Off'],['email','Email digest'],['calendar','Google Calendar']],prefs.reminder) +
+      input('lead','Days in advance',prefs.lead,'required type="number" min="0" max="30"') + '</div><p>' + (live ? 'Email goes to your owner account. Calendar reminders use your primary calendar and cap lead time at 28 days.' : 'Reminder preferences are saved locally. Delivery is available in the deployed Apps Script app.') + '</p><div class="settings-row"><button class="primary" type="submit">' + i('check') + ' Save preferences</button></div></section></form>' +
+      '<section class="panel"><div class="panel-head"><h2>Back up and restore</h2></div><p>JSON preserves settings, icons, pricing and payments. CSV exchanges subscription fields.</p><div class="settings-row">' +
+      action('json','Export JSON','download') + action('csv','Export CSV','download') + action('import','Import file','upload') + action('restore','Restore JSON','rotate-ccw') + '</div><input id="file-picker" type="file" accept=".json,.csv" hidden></section>' +
+      '<section class="panel"><div class="panel-head"><h2>Data ownership</h2></div><p>' + (live ? 'Your ledger is stored in your private Google spreadsheet.' : 'This demo stores changes in this browser. Sample subscriptions are included on first launch.') + '</p>' +
+      (sheetUrl ? '<a class="secondary" href="' + esc(sheetUrl) + '" target="_blank" rel="noopener">' + i('spreadsheet') + ' Open spreadsheet</a>' : action('clear-demo','Clear sample ledger','trash-2')) + '</section></div>';
+  }
+  function drawChart(summary) {
+    const canvas = $('#spending-chart');
+    if (!canvas) return;
+    const months = route === 'overview' ? summary.months.slice(0,chartPeriod) : summary.months;
+    $('#chart-data').textContent = months.map(bucket => dateLabel(bucket.date) + ' to ' + dateLabel(Ledger.addDays(bucket.end,-1)) + ' ' + money(bucket.total)).join('. ');
+    const styles = getComputedStyle(document.documentElement);
+    const get = variable => styles.getPropertyValue(variable).trim();
+    chart = new Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels: months.map(bucket => dateLabel(bucket.date,{month:'short'})),
+        datasets: [{ label:'Scheduled', data:months.map(bucket => bucket.total), backgroundColor:months.map((_, index) => index % 3 === 0 ? '#7655ec' : index % 3 === 1 ? '#a58af7' : '#c7b8fb'), borderRadius:5, maxBarThickness:32 }]
+      },
+      options: {
+        responsive:true, maintainAspectRatio:false, animation:false,
+        interaction:{ mode:'index', intersect:false },
+        plugins:{ legend:{display:false}, tooltip:{callbacks:{title:items => { const period = months[items[0].dataIndex]; return dateLabel(period.date) + ' – ' + dateLabel(Ledger.addDays(period.end,-1)); }, label:context => money(context.parsed.y)}} },
+        scales:{
+          x:{grid:{display:false},border:{display:false},ticks:{color:get('--muted'),font:{family:'Manrope',size:10,weight:700},maxRotation:0}},
+          y:{beginAtZero:true,suggestedMax:1,grid:{color:get('--grid')},border:{display:false,dash:[4,4]},ticks:{maxTicksLimit:5,padding:7,color:get('--muted'),font:{family:'Manrope',size:10,weight:700},callback:value => money(value)}}
+        }
+      }
+    });
+  }
+  function render() {
+    if (!data) return;
+    chart?.destroy();
+    bootstrapTheme();
+    if (!live) $('#demo-label').lastChild.textContent = data.subscriptions.some(item => item.id.startsWith('sample-')) ? ' Sample data' : ' Local demo';
+    const summary = Ledger.report(data, at, dimension);
+    $('#nav').innerHTML = Object.entries(routes).map(([key,[label,icon]]) => '<a class="nav-link" href="#' + key + '" target="_self"' + (key === route ? ' aria-current="page"' : '') + '>' + i(icon) + '<span>' + label + '</span></a>').join('');
+    $('#crumb').textContent = routes[route][0];
+    const views = { overview, subscriptions, calendar, insights, settings:settingsScreen };
+    main.innerHTML = heading() + views[route](summary);
+    refreshIcons();
+    drawChart(summary);
+  }
+  function makeItem() {
+    return {
+      id: uuid(), name:'', amount:0, currency:data.settings.currency, plan:'monthly', start:at,
+      category:'Other', status:'active', auto:true, convert:false, prices:[], payments:[], interval:1, unit:'month'
+    };
+  }
+  function historyMarkup() {
+    return [...editItem.prices.map(price => ({ ...price, label:'Price effective', key:price.date, type:'price' })),
+      ...editItem.payments.map(payment => ({ ...payment, label:cap(payment.type), key:payment.id }))]
+      .sort((a,b) => b.date.localeCompare(a.date)).map(row => '<div class="list-row"><div><strong>' + esc(row.label + ' · ' + money(row.amount / 100, editItem.currency)) + '</strong><small>' + esc(row.date + (row.note ? ' · ' + row.note : '')) + '</small></div>' +
+      action('remove-history','','x','icon-button','aria-label="Remove ' + esc(row.label) + '" data-type="' + row.type + '" data-key="' + esc(row.key) + '"') + '</div>').join('') || '<small>No price changes, payments or refunds recorded.</small>';
+  }
+  function showEditor(item = makeItem(), existing = false, advanced = false) {
+    editItem = { ...item, prices:[...item.prices], payments:[...item.payments] };
+    const catalog = CATALOG.map((entry,index) => action('catalog','','','secondary','data-index="' + index + '"').replace('</button>', service(entry) + esc(entry.name) + '</button>')).join('');
+    const categories = [...new Set([...Ledger.categories, ...data.subscriptions.map(row => row.category), item.category])];
+    dialog.innerHTML = '<form id="subscription-form"><div class="dialog-head"><div><h2 id="dialog-title">' + (existing ? 'Edit subscription' : 'Add subscription') + '</h2>' + (existing ? '<span class="badge ' + item.status + '">' + cap(item.status) + '</span>' : '') + '</div>' +
+      action('close','','x','icon-button','aria-label="Close editor"') + '</div><div class="dialog-body">' +
+      (!existing ? '<h3>Service catalog</h3><div class="catalog">' + catalog + '</div>' : '') +
+      '<div class="form-grid">' +
+      input('name','Service name',item.name,'required maxlength="120" placeholder="e.g. Netflix" autofocus') +
+      input('amount', existing && item.prices.length ? 'Initial price' : 'Amount', existing || item.name ? item.amount / 100 : '', 'required inputmode="decimal" placeholder="0.00"') +
+      select('plan','Billing cycle', Ledger.plans.map(plan => [plan,labels[plan]]), item.plan) +
+      input('start','Start date',item.start,'type="date" required') +
+      '<div class="full form-grid" id="plan-fields"></div></div>' +
+      '<details id="advanced"' + (advanced ? ' open' : '') + '><summary>Advanced settings</summary><div class="form-grid">' +
+      input('website','Website',item.website,'type="url" maxlength="400" placeholder="https://example.com"') +
+      input('currency','Currency',item.currency,'required pattern="[A-Za-z]{3}" maxlength="3"') +
+      input('category','Category',item.category,'maxlength="70" list="categories"') +
+      '<datalist id="categories">' + categories.map(category => '<option value="' + esc(category) + '"></option>').join('') + '</datalist>' +
+      input('beneficiary','Beneficiary',item.beneficiary,'maxlength="100" placeholder="e.g. Family"') +
+      input('payer','Payer',item.payer,'maxlength="100" placeholder="e.g. Self"') +
+      input('owner','Account owner',item.owner,'maxlength="100"') +
+      input('method','Payment method nickname',item.method,'maxlength="100" placeholder="e.g. UPI AutoPay"') +
+      input('tags','Tags',item.tags,'maxlength="250" placeholder="e.g. streaming, family"') +
+      input('cancel','Cancellation date',item.cancel,'type="date"') +
+      check('auto','Automatically renews',item.auto) +
+      '<label class="field full"><span>Notes</span><textarea name="notes" maxlength="2500" rows="2">' + esc(item.notes) + '</textarea></label>' +
+      '<div class="settings-row full"><span id="edit-icon">' + service(item) + '</span>' +
+      action('icon','Upload icon','upload') + action('discover','Find favicon','image') + action('remove-icon','Remove icon','x') +
+      '<input type="file" id="icon-file" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon" hidden></div></div></details>' +
+      (existing ? '<details><summary>Price, payment and refund history</summary><div class="history-form">' +
+      select('historyType','Entry type',[['payment','Payment'],['refund','Refund'],['price','Price change']],'payment') +
+      input('historyDate','Date',at,'type="date"') + input('historyAmount','Amount','','inputmode="decimal" placeholder="0.00"') +
+      action('history','Add entry','plus') + '</div><div class="history-form">' + input('historyNote','Memo (optional)','','maxlength="300"') + '</div><div class="history-list" id="history-list">' + historyMarkup() + '</div></details>' +
+      '<details><summary>Manage subscription</summary><div class="row-actions wrap">' +
+      action('duplicate','Duplicate','copy') + (item.status === 'active' ? action('pause','Pause','pause') + action('cancel','Cancel subscription','ban') : action('resume','Resume','play')) +
+      (item.status !== 'archived' ? action('archive','Archive','archive') : '') + action('delete','Delete','trash-2','secondary danger') +
+      '</div></details>' : '') +
+      '</div><div class="dialog-foot"><span class="form-message" id="form-message" role="alert"></span><div class="row-actions">' + action('close','Close','') +
+      '<button class="primary" type="submit">' + i('check') + ' Save subscription</button></div></div></form>';
+    updatePlan(item);
+    if (!dialog.open) dialog.showModal();
+    refreshIcons(dialog);
+    dialog.querySelector('[name=name]').focus();
+  }
+  function updatePlan(values) {
+    const plan = values.plan;
+    const oneTime = ['prepaid','lifetime'].includes(plan);
+    const trial = plan === 'free-trial';
+    const fixed = plan === 'fixed-term';
+    const nextBilling = trial ? 'Trial expires' : 'First or next billing date';
+    $('#plan-fields').innerHTML = [
+      !oneTime ? input('renewal',nextBilling,values.renewal,'type="date"' + (trial ? ' required' : '')) : '',
+      fixed ? input('end','Term end date',values.end,'type="date" required') : '',
+      plan === 'prepaid' ? input('end','Coverage ends (optional)',values.end,'type="date"') : '',
+      trial ? check('convert','Converts to a paid monthly plan',values.convert) : '',
+      plan === 'custom' ? input('interval','Repeat every',values.interval || 1,'type="number" min="1" max="730" required') +
+        select('unit','Interval unit',[['day','Days'],['week','Weeks'],['month','Months'],['year','Years']],values.unit || 'month') : ''
+    ].join('');
+  }
+  function draft() {
+    const form = $('#subscription-form');
+    const values = Object.fromEntries(new FormData(form));
+    const { historyType, historyDate, historyAmount, historyNote, ...fields } = values;
+    const website = fields.website.trim();
+    return {
+      ...editItem, ...fields, website, amount: Ledger.toMinor(fields.amount),
+      currency: fields.currency.toUpperCase(), auto: fields.auto === 'on', convert: fields.convert === 'on',
+      interval:Number(fields.interval || 1), unit:fields.unit || 'month',
+      end: fields.end || '', renewal:fields.renewal || '',
+      anchor: (fields.renewal || '') === (editItem.renewal || '') ? editItem.anchor : null
+    };
+  }
+  const editorError = message => { $('#form-message').textContent = message; };
+  async function discover(website) {
+    if (!live || !Ledger.host(website)) return '';
+    try { return await rpc('discoverIcon', website); } catch (_) { return ''; }
+  }
+  async function saveDraft() {
+    if (busy) return;
+    const form = $('#subscription-form');
+    editorError('');
+    let item = Ledger.subscription(draft());
+    const hasKnownIcon = CATALOG.some(entry => entry.name.toLowerCase() === item.name.toLowerCase() || entry.domain === Ledger.host(item.website));
+    if (item.website && !hasKnownIcon && !item.icon && !editItem.skipIcon) {
+      busy = true;
+      const button = form.querySelector('[type=submit]');
+      button.disabled = true;
+      try { item.icon = await discover(item.website); }
+      finally { busy = false; button.disabled = false; }
+      if (!dialog.open) return;
+    }
+    await save({ type:'save', item }, 'Subscription saved', editorError);
+  }
+  async function iconFile(file) {
+    if (!file || file.size > 2500000 || !/^image\/(png|jpeg|gif|webp|x-icon)$/.test(file.type)) throw new Error('Choose a PNG, JPEG, GIF, WebP or ICO up to 2.5 MB.');
+    const image = new Image();
+    const url = URL.createObjectURL(file);
+    try {
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = 96; canvas.height = 96;
+      const ratio = 96 / Math.max(image.naturalWidth,image.naturalHeight);
+      const width = image.naturalWidth * ratio;
+      const height = image.naturalHeight * ratio;
+      canvas.getContext('2d').drawImage(image,(96 - width) / 2,(96 - height) / 2,width,height);
+      return Ledger.icon(canvas.toDataURL('image/webp',.85));
+    } finally { URL.revokeObjectURL(url); }
+  }
+  function updateIcon(value) {
+    editItem.icon = value;
+    const form = $('#subscription-form');
+    $('#edit-icon').innerHTML = service({ ...editItem, name: form.elements.name.value, website: form.elements.website.value });
+  }
+  function historyAdd() {
+    const form = $('#subscription-form');
+    const values = Object.fromEntries(new FormData(form));
+    const type = values.historyType;
+    const amount = Ledger.toMinor(values.historyAmount);
+    const date = Ledger.date(values.historyDate,true);
+    if (type === 'price') {
+      editItem.prices = [...editItem.prices.filter(row => row.date !== date), { date, amount }];
+    } else {
+      if (!amount) throw new Error('Payments and refunds must be greater than zero.');
+      editItem.payments.push({ id:uuid(), type, date, amount, note:values.historyNote });
+    }
+    form.elements.historyAmount.value = '';
+    form.elements.historyNote.value = '';
+    $('#history-list').innerHTML = historyMarkup();
+    refreshIcons(dialog);
+    editorError('Entry added. Save the subscription to keep it.');
+  }
+  function exportFile(type) {
+    const content = type === 'csv' ? Ledger.exportCsv(data) : JSON.stringify(data);
+    const url = URL.createObjectURL(new Blob([content],{ type:type === 'csv' ? 'text/csv;charset=utf-8' : 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'subledger-' + now() + '.' + type;
+    link.target = '_self';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  async function importFile(file, restore) {
+    if (!file) return;
+    if (file.size > 6500000) throw new Error('File exceeds the 6.5 MB import limit.');
+    const content = await file.text();
+    if (!restore && /\.csv$/i.test(file.name)) {
+      const records = Ledger.importCsv(content,uuid);
+      await save({ type:'csv', data:records });
+      return;
+    }
+    const snapshot = Ledger.migrate(JSON.parse(content));
+    if (restore && !confirm('Replace this ledger with the backup? Export your current ledger first if you want to keep it.')) return;
+    await save({ type:restore ? 'restore' : 'merge', data:snapshot }, 'Backup restored');
+  }
+  async function handleAction(button) {
+    const { action: command, id, index, date, type, key } = button.dataset;
+    if (!data || busy) return;
+    if (command === 'add') { showEditor(); return; }
+    if (command === 'edit') { showEditor(data.subscriptions.find(item => item.id === id),true); return; }
+    if (command === 'close') { dialog.close(); return; }
+    if (command === 'theme') {
+      await save({ type:'settings', settings:{ ...data.settings, theme:document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' } }, 'Appearance updated');
+      return;
+    }
+    if (command === 'day') { selected = date; month = date.slice(0,7) + '-01'; render(); $('[data-date="' + date + '"]')?.focus(); return; }
+    if (command === 'prev' || command === 'next') {
+      month = Ledger.addMonths(month, command === 'prev' ? -1 : 1);
+      selected = month === at.slice(0,7) + '-01' ? at : month;
+      render(); $('[data-action="' + command + '"]')?.focus(); return;
+    }
+    if (command === 'json' || command === 'csv') { exportFile(command); return; }
+    if (command === 'import' || command === 'restore') {
+      const picker = $('#file-picker');
+      picker.dataset.restore = String(command === 'restore');
+      picker.accept = command === 'restore' ? '.json' : '.json,.csv';
+      picker.value = '';
+      picker.click();
+      return;
+    }
+    if (command === 'clear-demo') {
+      if (confirm('Remove all subscriptions and reset preferences in this browser?')) await save({type:'restore',data:Ledger.blank()},'Demo ledger cleared');
+      return;
+    }
+    editorError('');
+    const form = $('#subscription-form');
+    if (command === 'catalog') {
+      const entry = CATALOG[Number(index)];
+      form.elements.name.value = entry.name;
+      form.elements.website.value = 'https://' + entry.domain;
+      form.elements.category.value = entry.category;
+      form.elements.amount.focus();
+      return;
+    }
+    if (command === 'icon') { $('#icon-file').click(); return; }
+    if (command === 'remove-icon') { editItem.skipIcon = true; updateIcon(''); return; }
+    if (command === 'discover') {
+      if (!live) { editorError('Favicon discovery runs in the deployed app. You can upload an icon here.'); return; }
+      if (!Ledger.host(form.elements.website.value)) { editorError('Enter a valid HTTPS website first.'); return; }
+      const source = editItem;
+      button.disabled = true;
+      const icon = await discover(form.elements.website.value);
+      button.disabled = false;
+      if (dialog.open && editItem === source) {
+        if (icon) updateIcon(icon);
+        else editorError('A favicon could not be found. Try uploading an icon.');
+      }
+      return;
+    }
+    if (command === 'history') { historyAdd(); return; }
+    if (command === 'remove-history') {
+      if (type === 'price') editItem.prices = editItem.prices.filter(row => row.date !== key);
+      else editItem.payments = editItem.payments.filter(row => row.id !== key);
+      $('#history-list').innerHTML = historyMarkup();
+      refreshIcons(dialog);
+      return;
+    }
+    if (command === 'duplicate') {
+      const item = Ledger.subscription(draft());
+      showEditor({ ...item, id:uuid(), name:item.name + ' (copy)', cancel:'', status:'active', prices:[], payments:[] },false,true);
+      return;
+    }
+    if (command === 'delete') {
+      if (confirm('Permanently delete ' + editItem.name + ' and its financial history?')) await save({ type:'delete', id:editItem.id }, 'Subscription deleted', editorError);
+      return;
+    }
+    if (['pause','cancel','resume','archive'].includes(command)) {
+      if (!form.reportValidity()) return;
+      const item = draft();
+      item.status = { pause:'paused', cancel:'cancelled', resume:'active', archive:'archived' }[command];
+      if (command === 'resume') item.cancel = '';
+      if (command === 'cancel' && !item.cancel) item.cancel = item.start > at ? item.start : at;
+      await save({ type:'save', item:Ledger.subscription(item) }, 'Subscription updated', editorError);
+    }
+  }
+  function changeRoute() {
+    const target = location.hash.slice(1);
+    route = Object.hasOwn(routes,target) ? target : 'overview';
+    render();
+    main.focus({ preventScroll:true });
+    window.scrollTo(0,0);
+  }
+  document.addEventListener('click', event => {
+    const button = event.target.closest('button[data-action]');
+    if (button) handleAction(button).catch(error => dialog.open ? editorError(error.message) : notify(error.message));
+  });
+  document.addEventListener('submit', async event => {
+    event.preventDefault();
+    try {
+      if (event.target.id === 'subscription-form') await saveDraft();
+      if (event.target.id === 'preferences') {
+        const values = Object.fromEntries(new FormData(event.target));
+        const rates = {};
+        for (const line of values.rates.split('\n').map(value => value.trim()).filter(Boolean)) {
+          const entry = /^([A-Za-z]{3})\s*=\s*(\d+(?:\.\d+)?)$/.exec(line);
+          if (!entry) throw new Error('Use the format USD=85 for each exchange rate.');
+          rates[entry[1].toUpperCase()] = Number(entry[2]);
+        }
+        await save({ type:'settings', settings:Ledger.settings({ ...values, currency:values.currency.toUpperCase(), lead:Number(values.lead), rates }) }, 'Preferences saved');
+      }
+    } catch (error) { if (dialog.open) editorError(error.message); else notify(error.message); }
+  });
+  document.addEventListener('input', event => {
+    if (event.target.id !== 'search') return;
+    filter.search = event.target.value;
+    const summary = Ledger.report(data,at);
+    $('#subscription-results').innerHTML = table(filtered(summary),summary);
+    refreshIcons(main);
+  });
+  document.addEventListener('change', async event => {
+    const element = event.target;
+    try {
+      if (element.name === 'plan') {
+        const values = Object.fromEntries(new FormData(element.form));
+        if (values.plan === 'free-trial' && !values.amount) element.form.elements.amount.value = '0';
+        updatePlan({ ...editItem, ...values, convert:values.convert === 'on' || editItem.convert });
+      }
+      if (element.id === 'chart-period') { chartPeriod = Number(element.value); render(); $('#chart-period').focus(); }
+      if (element.id === 'dimension') { dimension = element.value; render(); $('#dimension').focus(); }
+      const filterName = { 'status-filter':'status', 'category-filter':'category', 'sort-filter':'sort' }[element.id];
+      if (filterName) { filter[filterName] = element.value; render(); document.getElementById(element.id).focus(); }
+      if (element.id === 'file-picker') await importFile(element.files[0], element.dataset.restore === 'true');
+      if (element.id === 'icon-file' && element.files[0]) {
+        const source = editItem;
+        const icon = await iconFile(element.files[0]);
+        if (dialog.open && source === editItem) updateIcon(icon);
+        element.value = '';
+      }
+    } catch (error) { if (dialog.open) editorError(error.message); else notify(error.message); }
+  });
+  // Open the relevant details section when an advanced native field is invalid.
+  dialog.addEventListener('invalid', event => {
+    const section = event.target.closest('details');
+    if (section) section.open = true;
+  }, true);
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  window.addEventListener('hashchange',changeRoute);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (data?.settings.theme === 'system') render(); });
+  (async () => {
+    try {
+      const loaded = live ? await rpc('loadLedger') : { data:getDemo() };
+      data = loaded.data;
+      at = loaded.today || now();
+      month = at.slice(0,7) + '-01';
+      selected = at;
+      sheetUrl = loaded.sheetUrl;
+      $('#demo-label').hidden = live;
+      $('#workspace-status').textContent = live ? 'Private Google Sheet' : 'Local demo';
+      changeRoute();
+    } catch (error) {
+      main.innerHTML = '<div class="notice" role="alert">' + esc(error.message) + '</div>';
+      refreshIcons();
+    }
+  })();
+})();

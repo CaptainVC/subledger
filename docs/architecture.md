@@ -1,8 +1,8 @@
 # Architecture and data model
 
-A zero-dependency build script assembles a shared HTML shell for Google Apps Script and a static local demo. Vanilla JavaScript renders views and Chart.js charts with Lucide icons. The frontend and Apps Script use the same domain functions. Production uses google.script.run. The demo uses browser local storage.
+A Node.js build script assembles a shared HTML shell for Google Apps Script and a static local demo. Vanilla JavaScript renders views and Chart.js charts with Lucide icons. The frontend and Apps Script use the same domain functions. Production uses google.script.run. The demo uses browser local storage.
 
-The private spreadsheet contains a SubLedger tab with kind, ID, display label and JSON payload columns. A metadata row stores schema version, revision and settings. Other rows store subscriptions and reminder claims. A script lock serializes reads and writes. The writer checks the incoming revision and commits the table using one contiguous range write. Text cells use an apostrophe prefix at the storage boundary to prevent formula interpretation. Currency values are stored as integer hundredths of the source currency. Date-only values are ISO strings. UTC calendar arithmetic provides DST-free date operations. Today follows the configured IANA timezone.
+The private spreadsheet contains a SubLedger tab with kind, ID, display label and JSON payload columns. A metadata row stores schema version, revision and settings. Other rows store subscriptions and reminder claims. A script lock serializes reads and writes. The writer checks the incoming revision and commits the table using one contiguous range write. Text cells use fixed prefixes at the storage boundary to prevent formula interpretation. Currency values are stored as integer hundredths of the source currency. Date-only values are ISO strings. UTC calendar arithmetic provides DST-free date operations. Today follows the configured IANA timezone.
 
 | Record | Fields |
 | --- | --- |

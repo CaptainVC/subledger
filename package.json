@@ -1,0 +1,16 @@
+{
+  "name": "subledger",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test",
+    "dev": "npm run build && node scripts/serve.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "5.2.8",
+    "chart.js": "4.4.9",
+    "lucide": "0.511.0",
+    "simple-icons": "11.15.0"
+  }
+}
