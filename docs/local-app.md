@@ -10,6 +10,12 @@ The iPhone install is a Progressive Web App. Its static files can be deployed fr
 - To move from Apps Script, export JSON from the existing app, install and open the new app, then use **Restore JSON**. Check subscription counts and payment histories before retiring the old app. Keep the same hosting address for future updates.
 - Removing the installed app, clearing website data or losing a device can remove the local ledger. Keep a recent backup outside the app.
 
+### Automatic weekly backups on this device
+
+After there is a saved ledger, SubLedger checks on launch, when it returns to the foreground, and after saving. It creates a plain JSON backup when at least seven days have elapsed since the last one. It keeps the latest three and removes the oldest only when the new backup is saved. Weeks when the app stays closed do not create extra files.
+
+Go to **Settings → Weekly backups** to export a dated JSON file to Files or Drive, or restore a backup in the app. The automatic copies share the app's device storage. An exported file can survive clearing the app's storage.
+
 ## Saved options
 
 Add reusable payment methods, beneficiaries, payers, account owners, and custom categories under **Settings → Saved options**. Choose an existing option in the subscription editor or select **Add new…** to add one while saving a subscription. Payment methods are nicknames such as “UPI AutoPay” or “Credit card”. Removing a saved option changes the picker while labels on existing entries stay available on those entries. Saved lists travel with JSON backups.

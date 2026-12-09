@@ -29,6 +29,7 @@
   let data, at, sheetUrl, chart, editItem, toastTimer, busy = false;
   let route = 'overview', month, selected, dimension = 'category', chartPeriod = 12;
   let spendPeriod = 'monthly', showFilters = false, optionsField = 'method';
+  let weeklyBackups = [], weeklyBackupError = '';
   const filter = { search: '', status: '', category: '', sort: compactLayout.matches ? 'renewal' : 'name' };
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
   const i = icon => '<i data-lucide="' + icon + '" aria-hidden="true"></i>';
@@ -113,6 +114,7 @@
       notify(result.message || message || 'Saved');
       if (dialog.open) dialog.close();
       render();
+      if (local) refreshWeeklyBackups();
       if (active?.id) document.getElementById(active.id)?.focus();
       return true;
     } catch (error) {
@@ -300,6 +302,31 @@
         action('remove-option','','x','icon-button','aria-label="Remove ' + esc(value) + '" data-option="' + esc(value) + '"') + '</li>').join('') + '</ul>'
         : '<p class="option-empty">No saved options in this list yet.</p>') + '</section>';
   }
+  const backupDate = timestamp => Ledger.today(data.settings.timezone, new Date(timestamp));
+  const backupLabel = timestamp => dateLabel(backupDate(timestamp), { day:'numeric', month:'short', year:'numeric' });
+  function weeklyBackupsMarkup() {
+    const rows = weeklyBackups.length ? '<ul class="weekly-backup-list">' + weeklyBackups.map(timestamp => {
+      const label = esc(backupLabel(timestamp));
+      const attr = 'data-timestamp="' + timestamp + '"';
+      return '<li class="list-row"><time datetime="' + backupDate(timestamp) + '">' + label + '</time><div class="weekly-backup-actions">' +
+        action('backup-export','Export','download','secondary',attr + ' aria-label="Export backup from ' + label + '"') +
+        action('backup-restore','Restore','','secondary',attr + ' aria-label="Restore backup from ' + label + '"') + '</div></li>';
+    }).join('') + '</ul>' : '<p>No weekly backups yet.</p>';
+    return (weeklyBackupError ? '<p class="form-message" role="status">' + esc(weeklyBackupError) + '</p>' : '') + rows;
+  }
+  async function refreshWeeklyBackups() {
+    try {
+      weeklyBackups = await LocalStore.captureWeeklyBackup();
+      weeklyBackupError = '';
+    } catch (error) {
+      weeklyBackupError = 'Could not save a weekly backup. ' + error.message;
+    }
+    const panel = $('#weekly-backups');
+    if (panel) {
+      panel.innerHTML = weeklyBackupsMarkup();
+      refreshIcons(panel);
+    }
+  }
   function settingsScreen() {
     const prefs = data.settings;
     const reminderMode = local ? '' : select('reminder','Delivery',[['off','Off'],['email','Email digest'],['calendar','Google Calendar']],prefs.reminder);
@@ -319,6 +346,9 @@
       optionsPanel() +
       '<section class="panel"><div class="panel-head"><h2>Back up and restore</h2></div><p>JSON preserves settings, icons, pricing and payments. CSV exchanges subscription fields.</p><div class="settings-row">' +
       action('json','Export JSON','download') + action('csv','Export CSV','download') + action('import','Import file','upload') + action('restore','Restore JSON','rotate-ccw') + '</div></section>' +
+      (local ? '<section class="panel"><div class="panel-head"><h2>Weekly backups</h2></div>' +
+        '<p>SubLedger keeps the latest three on this device. It checks for a backup when you open the app or save a change.</p>' +
+        '<div id="weekly-backups">' + weeklyBackupsMarkup() + '</div></section>' : '') +
       '<section class="panel"><div class="panel-head"><h2>Data ownership</h2></div><p>' + storageDescription + '</p>' +
       (sheetUrl ? '<a class="secondary" href="' + esc(sheetUrl) + '" target="_blank" rel="noopener">' + i('spreadsheet') + ' Open spreadsheet</a>' : local ? '' : action('clear-demo','Clear sample ledger','trash-2')) + '</section></div>';
   }
@@ -562,8 +592,8 @@
     refreshIcons(dialog);
     editorError('Entry added. Save the subscription to keep it.');
   }
-  async function exportFile(type, content, mime) {
-    const file = new File([content], 'subledger-' + now() + '.' + type, { type:mime });
+  async function exportFile(type, content, mime, filename = 'subledger-' + now() + '.' + type) {
+    const file = new File([content], filename, { type:mime });
     if (local && navigator.canShare?.({ files:[file] })) {
       try {
         await navigator.share({ files:[file] });
@@ -623,6 +653,17 @@
     }
     if (command === 'json') { await exportFile('json', JSON.stringify(data), 'application/json'); return; }
     if (command === 'csv') { await exportFile('csv', Ledger.exportCsv(data), 'text/csv;charset=utf-8'); return; }
+    if (command === 'backup-export' || command === 'backup-restore') {
+      const timestamp = Number(button.dataset.timestamp);
+      if (command === 'backup-export') {
+        const raw = await LocalStore.readBackup(timestamp);
+        await exportFile('json', raw, 'application/json', 'subledger-weekly-' + backupDate(timestamp) + '.json');
+      } else if (confirm('Replace the current ledger with the backup from ' + backupLabel(timestamp) + '?')) {
+        const raw = await LocalStore.readBackup(timestamp);
+        await save({ type:'restore', data:JSON.parse(raw) }, 'Weekly backup restored');
+      }
+      return;
+    }
     if (command === 'calendar-export') {
       const until = Ledger.addDays(at, 90);
       const events = Ledger.report(data, at).upcoming.filter(event => !event.paid && event.date < until);
@@ -790,6 +831,7 @@
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (data?.settings.theme === 'system') render(); });
   if (local) document.addEventListener('visibilitychange', () => {
     if (!data || document.hidden) return;
+    refreshWeeklyBackups();
     const date = now();
     if (date === at) return;
     if (selected === at) {
@@ -810,6 +852,7 @@
       $('#demo-label').hidden = live || local;
       $('#workspace-status').textContent = local ? 'Stored on this device' : live ? 'Private Google Sheet' : 'Local demo';
       changeRoute();
+      if (local) refreshWeeklyBackups();
     } catch (error) {
       main.innerHTML = '<div class="notice" role="alert">' + esc(error.message) + '</div>';
       refreshIcons();

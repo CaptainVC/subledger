@@ -24,6 +24,7 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   url.search = '';
+  url.hash = '';
   if (request.mode === 'navigate' &&
       (url.href === self.registration.scope || url.href === assets[0])) {
     event.respondWith(fetch(request).catch(async () => {

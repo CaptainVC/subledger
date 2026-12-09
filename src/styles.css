@@ -1729,6 +1729,21 @@ details > .row-actions {
 .saved-option-list .icon-button {
   flex: none;
 }
+.weekly-backup-list {
+  padding: 0;
+  margin: 10px 0 0;
+  list-style: none;
+}
+.weekly-backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.weekly-backup-list time {
+  font-size: 13px;
+  font-weight: 700;
+}
 .settings-grid .option-empty {
   margin: 12px 0 0;
 }

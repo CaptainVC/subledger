@@ -2,6 +2,10 @@ const LocalStore = (() => {
   const databaseName = 'subledger-local';
   const storeName = 'ledger';
   const key = 'current';
+  const backupIndex = 'weekly-backups';
+  const backupKey = timestamp => 'weekly:' + timestamp;
+  const week = 7 * 24 * 60 * 60 * 1000;
+  const retention = 3;
   let connection;
 
   function open() {
@@ -36,22 +40,25 @@ const LocalStore = (() => {
     return Ledger.migrate(JSON.parse(raw));
   }
 
-  async function transaction(mode, operation) {
+  async function transaction(mode, keys, operation) {
     const database = await open();
     return new Promise((resolve, reject) => {
       const transaction = database.transaction(storeName, mode);
       const store = transaction.objectStore(storeName);
-      const request = store.get(key);
+      const requests = keys.map(name => store.get(name));
       let result;
       let failure;
-      request.onsuccess = () => {
+      let remaining = requests.length;
+      const ready = () => {
+        if (--remaining) return;
         try {
-          result = operation(readSnapshot(request.result), store);
+          result = operation(requests.map(request => request.result), store);
         } catch (error) {
           failure = error;
           transaction.abort();
         }
       };
+      for (const request of requests) request.onsuccess = ready;
       transaction.oncomplete = () => resolve(result);
       transaction.onabort = () => {
         const error = failure || transaction.error;
@@ -62,10 +69,11 @@ const LocalStore = (() => {
     });
   }
 
-  const load = () => transaction('readonly', data => data);
+  const load = () => transaction('readonly', [key], ([raw]) => readSnapshot(raw));
 
   function save(command) {
-    return transaction('readwrite', (current, store) => {
+    return transaction('readwrite', [key], ([raw], store) => {
+      const current = readSnapshot(raw);
       if (current.revision !== command.revision) throw new Error('The ledger changed in another window. Reload before saving.');
       const result = Ledger.apply(current, command);
       store.put(JSON.stringify(result.data), key);
@@ -73,5 +81,25 @@ const LocalStore = (() => {
     });
   }
 
-  return { load, save };
+  function captureWeeklyBackup() {
+    return transaction('readwrite', [key, backupIndex], ([raw, timestamps = []], store) => {
+      const now = Date.now();
+      if (raw === undefined || (timestamps.length && now - timestamps[0] < week)) return timestamps;
+      const next = [now, ...timestamps];
+      const kept = next.slice(0, retention);
+      store.put(raw, backupKey(now));
+      store.put(kept, backupIndex);
+      for (const old of next.slice(retention)) store.delete(backupKey(old));
+      return kept;
+    });
+  }
+
+  function readBackup(timestamp) {
+    return transaction('readonly', [backupKey(timestamp)], ([raw]) => {
+      if (raw === undefined) throw new Error('That backup is no longer available.');
+      return raw;
+    });
+  }
+
+  return { load, save, captureWeeklyBackup, readBackup };
 })();
