@@ -28,7 +28,11 @@ const LocalStore = (() => {
   }
 
   function readSnapshot(raw) {
-    if (raw === undefined) return { ...Ledger.blank(), settings: { ...Ledger.defaults, theme: 'system', rates: {} } };
+    if (raw === undefined) {
+      const data = Ledger.blank();
+      data.settings.theme = 'system';
+      return data;
+    }
     return Ledger.migrate(JSON.parse(raw));
   }
 

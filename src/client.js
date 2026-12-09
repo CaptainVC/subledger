@@ -24,9 +24,11 @@
     settings: 'Manage preferences, reminders and your data.'
   };
   const spendingPeriods = { weekly: ['Week', 84 / 365.2425], monthly: ['Month', 1], yearly: ['Year', 12] };
+  const optionLabels = { method:'Payment method', beneficiary:'Beneficiary', payer:'Payer', owner:'Account owner', category:'Category' };
+  const optionFields = Object.keys(optionLabels);
   let data, at, sheetUrl, chart, editItem, toastTimer, busy = false;
   let route = 'overview', month, selected, dimension = 'category', chartPeriod = 12;
-  let spendPeriod = 'monthly', showFilters = false;
+  let spendPeriod = 'monthly', showFilters = false, optionsField = 'method';
   const filter = { search: '', status: '', category: '', sort: compactLayout.matches ? 'renewal' : 'name' };
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
   const i = icon => '<i data-lucide="' + icon + '" aria-hidden="true"></i>';
@@ -62,7 +64,7 @@
         category: service.category, renewal, start:Ledger.addMonths(renewal, -12), beneficiary, method, payer:'Self'
       });
     });
-    return data;
+    return Ledger.migrate({ ...data, settings:Ledger.defaults });
   }
   const getDemo = () => {
     const raw = localStorage.getItem(storageKey);
@@ -266,6 +268,33 @@
   function check(name, label, checked) {
     return '<label class="check"><input type="checkbox" name="' + name + '"' + (checked ? ' checked' : '') + '><span>' + label + '</span></label>';
   }
+  function savedOptions(field) {
+    return [...(data.settings.options?.[field] || [])].sort((a,b) => a.localeCompare(b));
+  }
+  function optionPicker(field, value) {
+    const label = optionLabels[field];
+    const defaults = field === 'category' ? Ledger.categories : [];
+    const choices = [...new Set([...defaults, ...savedOptions(field), ...(value ? [value] : [])])];
+    const selected = value ? 'value:' + value : '';
+    return '<div class="option-picker"><select name="' + field + 'Saved" id="saved-' + field + '" data-option-picker="' + field + '" aria-label="' + label + '">' +
+      (field === 'category' ? '' : option('', 'None', selected)) + choices.map(name => option('value:' + name, name, selected)).join('') +
+      option('new', 'Add new…', selected) + '</select>' +
+      '<input name="' + field + '" aria-label="New ' + label.toLowerCase() + '" placeholder="Name" maxlength="' + Ledger.optionLimits[field] + '" required disabled hidden></div>';
+  }
+  function optionField(field, value) {
+    return '<div class="option-field"><label for="saved-' + field + '"><span>' + optionLabels[field] + '</span></label>' + optionPicker(field, value) + '</div>';
+  }
+  function optionsPanel() {
+    const values = savedOptions(optionsField);
+    return '<section class="panel"><div class="panel-head"><h2>Saved options</h2></div>' +
+      '<form id="saved-options"><div class="form-grid">' +
+      select('field','Option list',optionFields.map(field => [field, optionLabels[field]]),optionsField,'id="option-list"') +
+      input('name','New ' + optionLabels[optionsField].toLowerCase(),'','required maxlength="' + Ledger.optionLimits[optionsField] + '" id="option-name"') +
+      '</div><div class="settings-row"><button class="primary" type="submit">' + i('plus') + ' Add option</button></div></form>' +
+      (values.length ? '<ul class="saved-option-list">' + values.map(value => '<li class="list-row"><span>' + esc(value) + '</span>' +
+        action('remove-option','','x','icon-button','aria-label="Remove ' + esc(value) + '" data-option="' + esc(value) + '"') + '</li>').join('') + '</ul>'
+        : '<p class="option-empty">No saved options in this list yet.</p>') + '</section>';
+  }
   function settingsScreen() {
     const prefs = data.settings;
     const reminderMode = local ? '' : select('reminder','Delivery',[['off','Off'],['email','Email digest'],['calendar','Google Calendar']],prefs.reminder);
@@ -282,6 +311,7 @@
       '<section class="panel"><div class="panel-head"><h2>Renewal reminders</h2></div><div class="form-grid">' +
       reminderMode + input('lead','Days in advance',prefs.lead,'required type="number" min="0" max="30"') + '</div><p>' + reminderDescription + '</p><div class="settings-row"><button class="primary" type="submit">' + i('check') + ' Save preferences</button>' +
       (local ? action('calendar-export','Export calendar','calendar-down') : '') + '</div></section></form>' +
+      optionsPanel() +
       '<section class="panel"><div class="panel-head"><h2>Back up and restore</h2></div><p>JSON preserves settings, icons, pricing and payments. CSV exchanges subscription fields.</p><div class="settings-row">' +
       action('json','Export JSON','download') + action('csv','Export CSV','download') + action('import','Import file','upload') + action('restore','Restore JSON','rotate-ccw') + '</div></section>' +
       '<section class="panel"><div class="panel-head"><h2>Data ownership</h2></div><p>' + storageDescription + '</p>' +
@@ -351,7 +381,6 @@
     const periods = [...commonPeriods, ['other','Other']];
     const knownPeriod = commonPeriods.some(([key]) => key === item.plan);
     const otherPeriods = Ledger.plans.filter(plan => !commonPeriods.some(([key]) => key === plan));
-    const categories = [...new Set([...Ledger.categories, ...data.subscriptions.map(row => row.category), item.category])];
     const currencies = [...new Set([item.currency, data.settings.currency, 'INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'])];
     const amountLabel = existing && item.prices.length ? 'Initial price' : 'Price';
     const title = existing ? esc(item.name) : 'Add subscription';
@@ -385,16 +414,15 @@
       '<div class="editor-group editor-options">' +
       (['active','paused'].includes(item.status) ? '<label class="editor-row editor-inline editor-status">' + editorLabel('Active','power','price-glyph') +
         '<input type="checkbox" role="switch" name="active"' + (item.status === 'active' ? ' checked' : '') + '></label>' : '') +
-      '<label class="editor-row editor-inline editor-method">' + editorLabel('Payment method','credit-card') +
-      '<input name="method" value="' + esc(item.method) + '" maxlength="100" placeholder="Optional"></label>' +
+      '<div class="editor-row editor-inline editor-method"><label for="saved-method">' + editorLabel('Payment method','credit-card') + '</label>' +
+      optionPicker('method',item.method) + '</div>' +
       '<details id="advanced" class="editor-details"' + (advanced ? ' open' : '') + '><summary>More details</summary><div class="form-grid">' +
       '<fieldset id="next-period" class="full">' + input('renewal','First or next billing date',item.plan === 'free-trial' ? '' : item.renewal,'type="date"') + '</fieldset>' +
       input('website','Website',item.website,'type="url" maxlength="400" placeholder="https://example.com"') +
-      input('category','Category',item.category,'maxlength="70" list="categories"') +
-      '<datalist id="categories">' + categories.map(category => '<option value="' + esc(category) + '"></option>').join('') + '</datalist>' +
-      input('beneficiary','Beneficiary',item.beneficiary,'maxlength="100" placeholder="e.g. Family"') +
-      input('payer','Payer',item.payer,'maxlength="100" placeholder="e.g. Self"') +
-      input('owner','Account owner',item.owner,'maxlength="100"') +
+      optionField('category',item.category) +
+      optionField('beneficiary',item.beneficiary) +
+      optionField('payer',item.payer) +
+      optionField('owner',item.owner) +
       input('tags','Tags',item.tags,'maxlength="250" placeholder="e.g. streaming, family"') +
       input('cancel','Cancellation date',item.cancel,'type="date"') +
       check('auto','Automatically renews',item.auto) +
@@ -449,14 +477,24 @@
     const plan = selectedPlan(form);
     const renewal = plan === 'free-trial' ? trialExpiry : fields.renewal || '';
     const status = form.elements.active ? active === 'on' ? 'active' : 'paused' : editItem.status;
+    const choices = Object.fromEntries(optionFields.map(field => {
+      const selected = fields[field + 'Saved'];
+      delete fields[field + 'Saved'];
+      return [field, selected === 'new' ? fields[field] : selected.slice('value:'.length)];
+    }));
     return {
-      ...editItem, ...fields, plan, renewal, status, website:fields.website.trim(), amount:Ledger.toMinor(fields.amount),
+      ...editItem, ...fields, ...choices, plan, renewal, status, website:fields.website.trim(), amount:Ledger.toMinor(fields.amount),
       currency:fields.currency.trim().toUpperCase(), auto:fields.auto === 'on', convert:fields.convert === 'on',
       interval:Number(fields.interval || 1), unit:fields.unit || 'month', end:fields.end || '',
       anchor:renewal === (editItem.renewal || '') ? editItem.anchor : null
     };
   }
   const editorError = message => { $('#form-message').textContent = message; };
+  function saveItem(item, message) {
+    const form = $('#subscription-form');
+    const saveOptions = optionFields.filter(field => form.elements[field + 'Saved'].value === 'new');
+    return save({ type:'save', item, saveOptions }, message, editorError);
+  }
   async function discover(website) {
     if (!live || !Ledger.host(website)) return '';
     try { return await rpc('discoverIcon', website); } catch (_) { return ''; }
@@ -475,7 +513,7 @@
       finally { busy = false; button.disabled = false; }
       if (!dialog.open) return;
     }
-    await save({ type:'save', item }, 'Subscription saved', editorError);
+    await saveItem(item, 'Subscription saved');
   }
   async function iconFile(file) {
     if (!file || file.size > 2500000 || !/^image\/(png|jpeg|gif|webp|x-icon)$/.test(file.type)) throw new Error('Choose a PNG, JPEG, GIF, WebP or ICO up to 2.5 MB.');
@@ -598,6 +636,10 @@
       if (confirm('Remove all subscriptions and reset preferences in this browser?')) await save({type:'restore',data:Ledger.blank()},'Demo ledger cleared');
       return;
     }
+    if (command === 'remove-option') {
+      await save({ type:'option', field:optionsField, name:button.dataset.option, remove:true }, 'Option removed');
+      return;
+    }
     editorError('');
     const form = $('#subscription-form');
     if (command === 'icon') { $('#icon-file').click(); return; }
@@ -638,7 +680,7 @@
       item.status = { pause:'paused', cancel:'cancelled', resume:'active', archive:'archived' }[command];
       if (command === 'resume') item.cancel = '';
       if (command === 'cancel' && !item.cancel) item.cancel = item.start > at ? item.start : at;
-      await save({ type:'save', item:Ledger.subscription(item) }, 'Subscription updated', editorError);
+      await saveItem(Ledger.subscription(item), 'Subscription updated');
     }
   }
   function changeRoute() {
@@ -656,6 +698,10 @@
     event.preventDefault();
     try {
       if (event.target.id === 'subscription-form') await saveDraft();
+      if (event.target.id === 'saved-options') {
+        const { field, name } = Object.fromEntries(new FormData(event.target));
+        if (await save({ type:'option', field, name }, 'Option saved')) $('#option-name').focus();
+      }
       if (event.target.id === 'preferences') {
         const values = Object.fromEntries(new FormData(event.target));
         const rates = {};
@@ -679,6 +725,18 @@
     const element = event.target;
     try {
       if (element.name === 'billing' || element.name === 'otherPlan') updatePlan(element.form);
+      if (element.dataset.optionPicker) {
+        const input = element.form.elements[element.dataset.optionPicker];
+        const adding = element.value === 'new';
+        input.hidden = !adding;
+        input.disabled = !adding;
+        if (adding) input.focus();
+      }
+      if (element.id === 'option-list') {
+        optionsField = element.value;
+        render();
+        $('#option-list').focus();
+      }
       if (element.id === 'chart-period') { chartPeriod = Number(element.value); render(); $('#chart-period').focus(); }
       if (element.id === 'dimension') { dimension = element.value; render(); $('#dimension').focus(); }
       const filterName = { 'status-filter':'status', 'category-filter':'category', 'sort-filter':'sort' }[element.id];

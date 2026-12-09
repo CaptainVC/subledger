@@ -1678,9 +1678,37 @@ details > .row-actions {
 .editor-inline input[type="date"] {
   width: min(144px, 43vw);
 }
-.editor-method input {
+.editor-method .option-picker {
   width: min(150px, 43vw);
-  text-align: right;
+}
+.option-field,
+.option-picker {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+.option-picker select,
+.option-picker input {
+  min-width: 0;
+  width: 100%;
+  min-height: 40px;
+}
+.saved-option-list {
+  max-height: 230px;
+  overflow-y: auto;
+  padding: 0;
+  margin: 12px 0 0;
+  list-style: none;
+}
+.saved-option-list .list-row {
+  overflow-wrap: anywhere;
+}
+.saved-option-list .icon-button {
+  flex: none;
+}
+.settings-grid .option-empty {
+  margin: 12px 0 0;
 }
 .editor-status input[role="switch"] {
   appearance: none;

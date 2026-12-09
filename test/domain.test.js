@@ -151,3 +151,44 @@ test('reminders have stable channel-specific occurrence keys and lead dates', ()
   assert.equal(calendar[0].key,'calendar:one:2024-02-29');
   assert.ok(calendar.length > 1);
 });
+
+test('older ledgers reuse their existing labels and removed options stay removed on reload', () => {
+  const records = [
+    sub({method:'HDFC credit card', beneficiary:'Family', category:'Home'}),
+    sub({id:'two', method:'hdfc credit card', payer:'Self', owner:'Parent', category:'Utilities'})
+  ];
+  const loaded = Ledger.migrate({ ...snapshot(records) });
+  assert.deepEqual(loaded.settings.options, {
+    method:['HDFC credit card'], beneficiary:['Family'], payer:['Self'], owner:['Parent'], category:['Home']
+  });
+  const result = Ledger.apply(loaded,{type:'option',field:'method',name:'HDFC credit card',remove:true}).data;
+  assert.deepEqual(Ledger.migrate(JSON.parse(JSON.stringify(result))).settings.options.method,[]);
+  assert.equal(result.subscriptions[0].method,'HDFC credit card');
+});
+
+test('saved options deduplicate, attach to a subscription atomically and survive preference saves', () => {
+  const initial = Ledger.apply(Ledger.blank(),{type:'option',field:'method',name:'  UPI AutoPay  '}).data;
+  const next = Ledger.apply(initial,{
+    type:'save',item:sub({method:'upi autopay', beneficiary:'Family', category:'utilities'}),
+    saveOptions:['method','beneficiary','category']
+  }).data;
+  assert.equal(next.subscriptions[0].method,'UPI AutoPay');
+  assert.equal(next.subscriptions[0].category,'Utilities');
+  assert.deepEqual(next.settings.options.method,['UPI AutoPay']);
+  assert.deepEqual(next.settings.options.beneficiary,['Family']);
+  assert.deepEqual(next.settings.options.category,[]);
+  const changedTheme = Ledger.apply(next,{type:'settings',settings:{...Ledger.defaults,theme:'dark'}}).data;
+  assert.deepEqual(changedTheme.settings.options,next.settings.options);
+  const restored = Ledger.apply(Ledger.blank(),{type:'restore',data:JSON.parse(JSON.stringify(changedTheme))}).data;
+  assert.deepEqual(restored.settings.options,next.settings.options);
+  assert.throws(() => Ledger.apply(initial,{type:'option',field:'__proto__',name:'Other'}),/Invalid option list/);
+  assert.throws(() => Ledger.apply(initial,{type:'option',field:'method',name:' '}),/option name/);
+});
+
+test('import pulls in reusable labels from new records and backup settings', () => {
+  const first = Ledger.apply(Ledger.blank(),{type:'option',field:'owner',name:'Household'}).data;
+  const second = Ledger.apply(Ledger.blank(),{type:'csv',data:[sub({method:'Gift card'})]}).data;
+  const restored = Ledger.apply(first,{type:'merge',data:second}).data;
+  assert.deepEqual(restored.settings.options.owner,['Household']);
+  assert.deepEqual(restored.settings.options.method,['Gift card']);
+});

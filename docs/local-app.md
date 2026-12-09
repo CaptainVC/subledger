@@ -10,6 +10,10 @@ The iPhone install is a Progressive Web App. Its static files can be deployed fr
 - To move from Apps Script, export JSON from the existing app, install and open the new app, then use **Restore JSON**. Check subscription counts and payment histories before retiring the old app. Keep the same hosting address for future updates.
 - Removing the installed app, clearing website data or losing a device can remove the local ledger. Keep a recent backup outside the app.
 
+## Saved options
+
+Add reusable payment methods, beneficiaries, payers, account owners, and custom categories under **Settings → Saved options**. Choose an existing option in the subscription editor or select **Add new…** to add one while saving a subscription. Payment methods are nicknames such as “UPI AutoPay” or “Credit card”. Removing a saved option changes the picker while labels on existing entries stay available on those entries. Saved lists travel with JSON backups.
+
 ## Reminders
 
 The renewal calendar and cash forecast work locally. Export upcoming events and add them to a calendar to receive alerts managed by that calendar. Exported events are a snapshot of the dates and prices at the time of export. SubLedger does not run email or background reminder jobs in this edition.

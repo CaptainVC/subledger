@@ -4,8 +4,11 @@ var Ledger = (() => {
   const plans = ['monthly', 'quarterly', 'annual', 'weekly', 'custom', 'fixed-term', 'prepaid', 'lifetime', 'free-trial'];
   const statuses = ['active', 'paused', 'cancelled', 'archived'];
   const categories = ['Entertainment', 'Productivity', 'Utilities', 'Health & Fitness', 'Shopping', 'Education', 'Other'];
+  const optionLimits = { method:100, beneficiary:100, payer:100, owner:100, category:70 };
+  const optionFields = Object.keys(optionLimits);
+  const maxOptions = 150;
   const defaults = { currency: 'INR', timezone: 'Asia/Kolkata', theme: 'light', rates: {}, reminder: 'off', lead: 3 };
-  const blank = () => ({ version: VERSION, revision: 0, settings: { ...defaults, rates: {} }, subscriptions: [] });
+  const blank = () => ({ version: VERSION, revision: 0, settings: { ...defaults, rates: {}, options:normalizeOptions() }, subscriptions: [] });
   const fail = message => { throw new Error(message); };
   const plain = (value, limit, field) => {
     if (value == null) return '';
@@ -15,6 +18,44 @@ var Ledger = (() => {
   const choice = (value, choices, field) => choices.includes(value) ? value : fail('Invalid ' + field + '.');
   const integer = (value, min, max, field) => Number.isSafeInteger(value) && value >= min && value <= max ? value : fail('Invalid ' + field + '.');
   const list = (value, max, field) => Array.isArray(value) && value.length <= max ? value : fail('Invalid ' + field + '.');
+  const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+  function normalizeOptions(input = {}) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Invalid saved options.');
+    return Object.fromEntries(optionFields.map(field => {
+      const values = list(input[field] ?? [], maxOptions, 'saved options');
+      return [field, collectOptions(field, values)];
+    }));
+  }
+  function collectOptions(field, values) {
+    const builtIn = field === 'category' ? categories : [];
+    const seen = new Set(builtIn.map(name => name.toLowerCase()));
+    const options = [];
+    for (const value of values) {
+      const name = plain(value, optionLimits[field], 'option name');
+      const key = name.toLowerCase();
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      options.push(name);
+      if (options.length === maxOptions) break;
+    }
+    return options;
+  }
+  function optionsFromRows(options, subscriptions) {
+    return Object.fromEntries(optionFields.map(field => [
+      field, collectOptions(field, [...options[field], ...subscriptions.map(item => item[field])])
+    ]));
+  }
+  function addOption(options, field, value) {
+    choice(field, optionFields, 'option list');
+    const name = plain(value, optionLimits[field], 'option name');
+    if (!name) fail('Enter an option name.');
+    const available = field === 'category' ? [...categories, ...options[field]] : options[field];
+    const existing = available.find(candidate => sameName(candidate, name));
+    if (existing) return existing;
+    if (options[field].length >= maxOptions) fail('This list is full. Remove a saved option before adding another.');
+    options[field].push(name);
+    return name;
+  }
   const identifier = value => /^[a-zA-Z0-9_-]{1,80}$/.test(plain(value, 80, 'record ID')) ? value : fail('Invalid record ID.');
   const currency = value => typeof value === 'string' && /^[A-Z]{3}$/.test(value) ? value : fail('Use a three-letter currency code.');
   const stamp = value => Date.parse(value + 'T00:00:00Z');
@@ -52,7 +93,7 @@ var Ledger = (() => {
       if (!Number.isFinite(rate) || rate <= 0 || rate > 100000) fail('Exchange rates must be positive numbers up to 100,000.');
       rates[currency(code)] = rate;
     }
-    return { currency: currency(result.currency), timezone, theme: choice(result.theme, ['light', 'dark', 'system'], 'theme'), rates, reminder: choice(result.reminder, ['off', 'email', 'calendar'], 'reminder mode'), lead: integer(result.lead, 0, 30, 'lead time') };
+    return { currency: currency(result.currency), timezone, theme: choice(result.theme, ['light', 'dark', 'system'], 'theme'), rates, reminder: choice(result.reminder, ['off', 'email', 'calendar'], 'reminder mode'), lead: integer(result.lead, 0, 30, 'lead time'), options:normalizeOptions(result.options) };
   }
   function amount(value) { return integer(value, 0, 100000000000, 'amount'); }
   function toMinor(value) {
@@ -108,14 +149,20 @@ var Ledger = (() => {
       return subscription(item);
     });
     if (new Set(subscriptions.map(item => item.id)).size !== subscriptions.length) fail('Duplicate subscription IDs in backup.');
-    const data = { version: VERSION, revision: integer(input.revision ?? 0, 0, Number.MAX_SAFE_INTEGER, 'revision'), settings: settings(input.settings), subscriptions };
+    const preferences = settings(input.settings);
+    if (input.settings?.options === undefined) preferences.options = optionsFromRows(preferences.options, subscriptions);
+    const data = { version: VERSION, revision: integer(input.revision ?? 0, 0, Number.MAX_SAFE_INTEGER, 'revision'), settings: preferences, subscriptions };
     const encoded = encodeURIComponent(JSON.stringify(data));
     if (encoded.replace(/%[a-f0-9]{2}/gi, 'x').length > 6000000) fail('Ledger exceeds the 6 MB backup limit. Reduce the size of your icons or attachments.');
     return data;
   }
   const fingerprint = item => [item.name.toLowerCase().replace(/\s+/g, ' '), item.start, item.plan, item.currency, item.amount, item.owner.toLowerCase(), item.beneficiary.toLowerCase(), item.payer.toLowerCase(), item.interval, item.unit].join('\u001f');
   function merge(current, incoming) {
-    return append(current, migrate(incoming).subscriptions);
+    const backup = migrate(incoming);
+    const options = Object.fromEntries(optionFields.map(field => [
+      field, collectOptions(field, [...current.settings.options[field], ...backup.settings.options[field]])
+    ]));
+    return append({ ...current, settings:{ ...current.settings, options } }, backup.subscriptions);
   }
   function append(current, items) {
     const ids = new Set(current.subscriptions.map(item => item.id));
@@ -129,14 +176,19 @@ var Ledger = (() => {
       keys.add(key);
       additions.push(item);
     }
-    return { data: migrate({ ...current, subscriptions: [...current.subscriptions, ...additions] }), added: additions.length, skipped };
+    const options = optionsFromRows(current.settings.options, additions);
+    return { data: migrate({ ...current, settings:{ ...current.settings, options }, subscriptions: [...current.subscriptions, ...additions] }), added: additions.length, skipped };
   }
   function apply(current, command) {
-    let data = { ...current, subscriptions: [...current.subscriptions] };
+    let data = { ...current, settings:settings(current.settings), subscriptions: [...current.subscriptions] };
     let message;
     switch (command.type) {
       case 'save': {
         const item = subscription(command.item);
+        for (const field of list(command.saveOptions ?? [], optionFields.length, 'option lists')) {
+          choice(field, optionFields, 'option list');
+          item[field] = addOption(data.settings.options, field, item[field]);
+        }
         const index = data.subscriptions.findIndex(row => row.id === item.id);
         if (index >= 0) {
           const before = data.subscriptions[index];
@@ -149,8 +201,17 @@ var Ledger = (() => {
         data.subscriptions = data.subscriptions.filter(item => item.id !== command.id);
         break;
       case 'settings':
-        data.settings = settings(command.settings);
+        data.settings = settings({ ...command.settings, options:data.settings.options });
         break;
+      case 'option': {
+        const field = choice(command.field, optionFields, 'option list');
+        const options = data.settings.options;
+        if (command.remove === true) {
+          const name = plain(command.name, optionLimits[field], 'option name');
+          options[field] = options[field].filter(value => !sameName(value, name));
+        } else addOption(options, field, command.name);
+        break;
+      }
       case 'merge':
       case 'csv': {
         const result = command.type === 'merge' ? merge(data, command.data) : append(data, command.data.map(subscription));
@@ -304,6 +365,6 @@ var Ledger = (() => {
       return subscription({ ...item, id: item.id || newId(), amount: toMinor(item.amount), interval: Number(item.interval || 1), anchor: item.anchor ? Number(item.anchor) : null, auto: item.auto !== 'false', convert: item.convert === 'true' });
     });
   }
-  return { VERSION, plans, statuses, categories, defaults, blank, addDays, addMonths, today, date, day, host, icon, toMinor, subscription, settings, migrate, apply, occurrences, monthly, price, report, eligible, reminderCandidates, importCsv, exportCsv };
+  return { VERSION, plans, statuses, categories, optionLimits, defaults, blank, addDays, addMonths, today, date, day, host, icon, toMinor, subscription, settings, migrate, apply, occurrences, monthly, price, report, eligible, reminderCandidates, importCsv, exportCsv };
 })();
 if (typeof module !== 'undefined') module.exports = Ledger;
