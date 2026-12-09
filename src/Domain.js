@@ -3,7 +3,7 @@ var Ledger = (() => {
   const VERSION = 2;
   const plans = ['monthly', 'quarterly', 'annual', 'weekly', 'custom', 'fixed-term', 'prepaid', 'lifetime', 'free-trial'];
   const statuses = ['active', 'paused', 'cancelled', 'archived'];
-  const categories = ['Entertainment', 'Productivity', 'Utilities', 'Health & Fitness', 'Shopping', 'Education', 'Other'];
+  const categories = ['Entertainment', 'Productivity', 'Tech', 'Utilities', 'Health & Fitness', 'Shopping', 'Education', 'Other'];
   const optionLimits = { method:100, beneficiary:100, payer:100, owner:100, category:70 };
   const optionFields = Object.keys(optionLimits);
   const maxOptions = 150;
@@ -108,6 +108,13 @@ var Ledger = (() => {
   function host(value) {
     return /^https:\/\/([a-z\d](?:[a-z\d-]*[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]*[a-z\d])?)+)(?::\d+)?(?:[/?#][^\s<>"']*)?$/i.exec(value)?.[1].toLowerCase() || '';
   }
+  function websiteUrl(value) {
+    const website = plain(value, 400, 'website');
+    if (!website) return '';
+    const normalized = 'https://' + website.replace(/^(?:https?:)?\/\//i, '');
+    if (normalized.length > 400 || !host(normalized)) fail('Enter a website such as example.com.');
+    return normalized;
+  }
   function subscription(input) {
     if (!input || typeof input !== 'object') fail('Invalid subscription.');
     const name = plain(input.name, 120, 'service name');
@@ -120,8 +127,7 @@ var Ledger = (() => {
     if ([renewal, end, cancel].some(value => value && value < start)) fail('Billing, end and cancellation dates must follow the start date.');
     if (plan === 'fixed-term' && !end) fail('Enter the fixed term end date.');
     if (plan === 'free-trial' && !renewal) fail('Enter the trial expiration date.');
-    const website = plain(input.website, 400, 'website');
-    if (website && !host(website)) fail('Enter an HTTPS website with a domain name.');
+    const website = websiteUrl(input.website);
     const prices = list(input.prices ?? [], 150, 'price history').map(item => ({ date: date(item.date, true), amount: amount(item.amount) })).sort((a,b) => a.date.localeCompare(b.date));
     if (new Set(prices.map(item => item.date)).size !== prices.length) fail('Each price needs a unique effective date.');
     const payments = list(input.payments ?? [], 250, 'payment history').map(item => ({
@@ -365,6 +371,6 @@ var Ledger = (() => {
       return subscription({ ...item, id: item.id || newId(), amount: toMinor(item.amount), interval: Number(item.interval || 1), anchor: item.anchor ? Number(item.anchor) : null, auto: item.auto !== 'false', convert: item.convert === 'true' });
     });
   }
-  return { VERSION, plans, statuses, categories, optionLimits, defaults, blank, addDays, addMonths, today, date, day, host, icon, toMinor, subscription, settings, migrate, apply, occurrences, monthly, price, report, eligible, reminderCandidates, importCsv, exportCsv };
+  return { VERSION, plans, statuses, categories, optionLimits, defaults, blank, addDays, addMonths, today, date, day, host, websiteUrl, icon, toMinor, subscription, settings, migrate, apply, occurrences, monthly, price, report, eligible, reminderCandidates, importCsv, exportCsv };
 })();
 if (typeof module !== 'undefined') module.exports = Ledger;

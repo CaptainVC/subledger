@@ -192,3 +192,24 @@ test('import pulls in reusable labels from new records and backup settings', () 
   assert.deepEqual(restored.settings.options.owner,['Household']);
   assert.deepEqual(restored.settings.options.method,['Gift card']);
 });
+
+test('website input adds HTTPS to bare domains and preserves paths and parameters', () => {
+  for (const value of ['example.com/account?q=1', ' http://example.com/account?q=1 ', '//example.com/account?q=1', 'https://example.com/account?q=1']) {
+    const website = sub({website:value}).website;
+    assert.equal(website,'https://example.com/account?q=1');
+    assert.equal(Ledger.host(website),'example.com');
+  }
+  assert.equal(Ledger.websiteUrl(''), '');
+  assert.throws(() => Ledger.websiteUrl('javascript://example.com'), /website/);
+  assert.throws(() => Ledger.websiteUrl('example.com@elsewhere.com'), /website/);
+});
+
+test('Tech is a built-in category without duplicating an older custom Tech option', () => {
+  const data = Ledger.apply(Ledger.blank(),{
+    type:'save',item:sub({category:'tech'}),saveOptions:['category']
+  }).data;
+  assert.ok(Ledger.categories.includes('Tech'));
+  assert.equal(data.subscriptions[0].category,'Tech');
+  assert.deepEqual(data.settings.options.category,[]);
+  assert.deepEqual(Ledger.settings({ options:{ category:['Tech','Home'] } }).options.category,['Home']);
+});

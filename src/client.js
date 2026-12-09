@@ -423,7 +423,7 @@
       optionPicker('method',item.method) + '</div>' +
       '<details id="advanced" class="editor-details"' + (advanced ? ' open' : '') + '><summary>More details</summary><div class="form-grid">' +
       '<fieldset id="next-period" class="full">' + input('renewal','First or next billing date',item.plan === 'free-trial' ? '' : item.renewal,'type="date"') + '</fieldset>' +
-      input('website','Website',item.website,'type="url" maxlength="400" placeholder="https://example.com"') +
+      input('website','Website',item.website,'inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" maxlength="400" placeholder="example.com"') +
       optionField('category',item.category) +
       optionField('beneficiary',item.beneficiary) +
       optionField('payer',item.payer) +
@@ -439,7 +439,8 @@
       (existing ? '<div class="editor-group editor-options"><details class="editor-details"><summary>Price, payment and refund history</summary><div class="history-form">' +
       select('historyType','Entry type',[['payment','Payment'],['refund','Refund'],['price','Price change']],'payment') +
       input('historyDate','Date',at,'type="date"') + input('historyAmount','Amount','','inputmode="decimal" placeholder="0.00"') +
-      action('history','Add entry','plus') + '</div><div class="history-form">' + input('historyNote','Memo (optional)','','maxlength="300"') + '</div><div class="history-list" id="history-list">' + historyMarkup() + '</div></details>' +
+      '<div class="full">' + input('historyNote','Memo (optional)','','maxlength="300"') + '</div>' +
+      '<div class="full">' + action('history','Add entry','plus') + '</div></div><div class="history-list" id="history-list">' + historyMarkup() + '</div></details>' +
       '<details class="editor-details"><summary>Manage subscription</summary><div class="row-actions wrap">' +
       action('duplicate','Duplicate','copy') + (item.status === 'active' ? action('pause','Pause','pause') + action('cancel','Cancel subscription','ban') : action('resume','Resume','play')) +
       (item.status !== 'archived' ? action('archive','Archive','archive') : '') + action('delete','Delete','trash-2','secondary danger') +
@@ -748,7 +749,10 @@
   document.addEventListener('change', async event => {
     const element = event.target;
     try {
-      if (local && element.name === 'website') updateIcon(editItem.icon || '');
+      if (element.name === 'website') {
+        element.value = Ledger.websiteUrl(element.value);
+        if (local) updateIcon(editItem.icon || '');
+      }
       if (element.name === 'billing' || element.name === 'otherPlan') updatePlan(element.form);
       if (element.dataset.optionPicker) {
         const input = element.form.elements[element.dataset.optionPicker];

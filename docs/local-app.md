@@ -16,7 +16,7 @@ Add reusable payment methods, beneficiaries, payers, account owners, and custom 
 
 ## Website icons
 
-When a subscription has a website, the app tries that site's favicon and uses Google’s favicon lookup with only the hostname as a fallback. Uploaded icons take precedence. If the favicon is unavailable, the app shows the bundled icon or service initials.
+Enter a bare domain such as `example.com` and SubLedger adds `https://`. When a subscription has a website, the app tries that site's favicon and uses Google’s favicon lookup with only the hostname as a fallback. Uploaded icons take precedence. If the favicon is unavailable, the app shows the bundled icon or service initials.
 
 ## Reminders
 
