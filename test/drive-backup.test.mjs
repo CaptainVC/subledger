@@ -65,7 +65,7 @@ test('worker authorizes only Drive file scope and accepts uploads without granti
   assert.equal((await request('/status',{headers:device})).status,409);
   const denied = await request('/setup',{method:'POST',body:new URLSearchParams({key:env.BACKUP_DEVICE_TOKEN})});
   assert.equal(denied.status,401);
-  const setup = await request('/setup',{method:'POST',body:new URLSearchParams({key:env.BACKUP_ADMIN_TOKEN})});
+  const setup = await request('/setup',{method:'POST',body:new URLSearchParams({key:' ' + env.BACKUP_ADMIN_TOKEN + '\n'})});
   assert.equal(setup.status,303);
   const authorization = new URL(setup.headers.get('Location'));
   assert.equal(authorization.searchParams.get('scope'),scope);
@@ -93,6 +93,23 @@ test('worker authorizes only Drive file scope and accepts uploads without granti
   assert.deepEqual(Object.keys(status).sort(),['revision','syncedAt','week']);
   assert.equal(status.revision,2);
   assert.equal((await request('/data',{headers:device})).status,404);
+});
+
+test('setup distinguishes missing runtime configuration, key format and a mismatched key', async () => {
+  const setup = (variables,key) => new DriveBackup({storage:{}},variables).fetch(
+    new Request(workerUrl + '/setup',{method:'POST',body:new URLSearchParams({key})})
+  );
+  const missing = await setup({...env,BACKUP_ADMIN_TOKEN:undefined},env.BACKUP_ADMIN_TOKEN);
+  assert.equal(missing.status,503);
+  assert.match(await missing.text(),/runtime secret on the production Worker/);
+  const invalid = await setup(env,'too short');
+  assert.equal(invalid.status,400);
+  assert.match(await invalid.text(),/32 to 128/);
+  const mismatch = await setup(env,'D'.repeat(43));
+  assert.equal(mismatch.status,401);
+  const body = await mismatch.text();
+  assert.match(body,/does not match/);
+  assert.ok(!body.includes(env.BACKUP_ADMIN_TOKEN));
 });
 
 test('rotation creates the new backup before deleting and leaves unrelated files alone', async () => {

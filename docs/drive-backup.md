@@ -34,3 +34,7 @@ Open a dated JSON file in Drive, save it to Files, then use **Settings → Resto
 - [Google Drive API scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
 - [Cloudflare Workers Git integration](https://developers.cloudflare.com/workers/ci-cd/builds/)
 - [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+
+## Setup key troubleshooting
+
+Set `BACKUP_ADMIN_TOKEN` as a **Secret** in the production Worker's **Settings → Variables and Secrets**. Confirm the version with the secret is deployed and use its production `.workers.dev/setup` URL. Paste the secret's value into the form. The Worker accepts 32 to 128 letters, numbers, hyphens or underscores. Use the admin key on the setup page and the device key in the installed app.

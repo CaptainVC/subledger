@@ -18,14 +18,15 @@ const match = async (first, second) => {
 const headers = { 'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer', 'X-Content-Type-Options':'nosniff' };
 const json = (body, status = 200) => Response.json(body, { status, headers });
 const redirectUri = request => new URL('/oauth/callback',request.url).href;
-const page = body => new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SubLedger backup setup</title>' +
+const page = (body, status = 200) => new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SubLedger backup setup</title>' +
   '<style>body{font:1rem system-ui;max-width:34rem;margin:3rem auto;padding:0 1rem}input,button{font:inherit;padding:.5rem;margin:.35rem 0}input{max-width:95%}</style>' +
-  '<h1>SubLedger Drive backup</h1>' + body, { headers:{ ...headers, 'Content-Type':'text/html; charset=utf-8',
+  '<h1>SubLedger Drive backup</h1>' + body, { status, headers:{ ...headers, 'Content-Type':'text/html; charset=utf-8',
   'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'" }});
-const setupPage = () => page('<p>Enter your setup key to connect the dedicated backup folder to Google Drive.</p>' +
-  '<form method="post"><label>Setup key <input type="password" name="key" required maxlength="128" autocomplete="off"></label><br>' +
+const setupPage = (message = '', status = 200) => page((message ? '<p role="alert">' + message + '</p>' : '') +
+  '<p>Enter your setup key to connect the dedicated backup folder to Google Drive.</p>' +
+  '<form method="post"><label>Setup key <input type="password" name="key" required maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false"></label><br>' +
   '<button>Connect to Google Drive</button></form>' +
-  '<p>After restoring a ledger to a new phone, reconnect here using the same Google account before pairing the new device.</p>');
+  '<p>After restoring a ledger to a new phone, reconnect here using the same Google account before pairing the new device.</p>',status);
 
 async function seal(key, refresh) {
   if (!strong(key)) throw new Error('The backup encryption key is missing.');
@@ -113,13 +114,20 @@ export class DriveBackup {
   }
 
   async authorize(request) {
+    const secret = this.env.BACKUP_ADMIN_TOKEN;
+    const admin = typeof secret === 'string' ? secret.trim() : '';
+    if (!strong(admin)) return setupPage('Set BACKUP_ADMIN_TOKEN as a runtime secret on the production Worker. Use 32 to 128 letters, numbers, hyphens or underscores.',503);
     const body = await readBounded(request,2048);
-    const supplied = body && new URLSearchParams(body).get('key');
-    if (!(await match(supplied,this.env.BACKUP_ADMIN_TOKEN))) return json({error:'Invalid setup key.'},401);
+    const supplied = body && new URLSearchParams(body).get('key')?.trim();
+    if (!strong(supplied)) return setupPage('Enter the setup key using 32 to 128 letters, numbers, hyphens or underscores.',400);
+    if (!(await match(supplied,admin))) return setupPage('The setup key does not match the production Worker’s BACKUP_ADMIN_TOKEN. Enter that secret’s value.',401);
     if (!strong(this.env.DRIVE_TOKEN_KEY) || !strong(this.env.BACKUP_DEVICE_TOKEN) ||
         this.env.DRIVE_TOKEN_KEY === supplied || this.env.BACKUP_DEVICE_TOKEN === supplied ||
         this.env.DRIVE_TOKEN_KEY === this.env.BACKUP_DEVICE_TOKEN) {
-      return json({error:'Configure three distinct random service keys.'},503);
+      return setupPage('Set BACKUP_ADMIN_TOKEN, BACKUP_DEVICE_TOKEN and DRIVE_TOKEN_KEY to three distinct random keys in the production Worker’s runtime secrets.',503);
+    }
+    if (!this.env.GOOGLE_CLIENT_ID?.trim() || !this.env.GOOGLE_CLIENT_SECRET?.trim()) {
+      return setupPage('Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the production Worker’s runtime secrets.',503);
     }
     const state = random(), verifier = random();
     await this.storage.put('oauth',{state,verifier,expires:Date.now() + 600000});
