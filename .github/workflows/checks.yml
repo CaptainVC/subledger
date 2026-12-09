@@ -41,7 +41,7 @@ jobs:
           GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
   publish-local-app:
     needs: verify
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PUBLISH_LOCAL_APP == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event.repository.private == false || vars.PUBLISH_LOCAL_APP == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: read

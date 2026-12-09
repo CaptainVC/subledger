@@ -16,6 +16,8 @@ The renewal calendar and cash forecast work locally. Export upcoming events and 
 
 ## Hosting and updates
 
-The GitHub Pages workflow publishes only the static application after checks pass. It does not publish any ledger or backup. On GitHub plans that support Pages for a private repository, set **Settings → Pages → Build and deployment → Source → GitHub Actions** and enable the repository variable `PUBLISH_LOCAL_APP` with value `true`. Another option is connecting the private repository to a static host that supports GitHub deployments. Give the host the build command `npm run build` and set its output directory to `dist/pwa`. Choose a permanent HTTPS address and deploy from `main`. If you choose free GitHub Pages with a public repository, publish only after deciding that public access to the app code is acceptable.
+The GitHub Pages workflow publishes the static app after checks pass. To enable it on a public repository, select **Settings → Pages → Build and deployment → Source → GitHub Actions**. Trigger the first release with **Actions → Checks → Run workflow** on `main`. Future pushes to `main` publish automatically. Private repositories on a GitHub plan that supports Pages also need the repository variable `PUBLISH_LOCAL_APP` set to `true`.
+
+For a different static host, give it the build command `npm run build` and the output directory `dist/pwa`. Choose a permanent HTTPS address and deploy from `main`.
 
 Once installed, the same web address serves new releases. Close and reopen the app online to load a published release. The stored JSON is separate from the offline cache.
