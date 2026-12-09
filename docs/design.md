@@ -1,6 +1,6 @@
 # Screens and navigation
 
-Desktop uses a left rail with five destinations and a persistent add action in the page bar. Mobile moves navigation into a five-item bottom bar. The color system pairs a cool lavender accent and light grey canvas with ink text. Dark mode changes surfaces and chart colors using the same layout.
+Desktop uses a left rail with five destinations and a persistent add action in the page bar. Phone layouts open on Subscriptions, with recurring spend by week, month or year, tap-to-edit renewal rows and a floating five-item bottom bar. Overview remains available as a separate tab. The color system pairs a cool lavender accent and light grey canvas with ink text. Dark mode changes surfaces and chart colors using the same layout.
 
 | Screen | Layout and interaction |
 | --- | --- |

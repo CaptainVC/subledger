@@ -5,6 +5,7 @@
   const dialog = $('#editor');
   const live = typeof google !== 'undefined' && Boolean(google.script?.run);
   const storageKey = 'subledger.demo.v2';
+  const compactLayout = matchMedia('(max-width: 700px)');
   const routes = {
     overview: ['Overview','layout-dashboard'], subscriptions: ['Subscriptions','layers-3'],
     calendar: ['Calendar','calendar-days'], insights: ['Insights','chart-no-axes-combined'], settings: ['Settings','settings-2']
@@ -21,9 +22,11 @@
     insights: 'Understand where your recurring spend goes.',
     settings: 'Manage preferences, reminders and your data.'
   };
+  const spendingPeriods = { weekly: ['Week', 84 / 365.2425], monthly: ['Month', 1], yearly: ['Year', 12] };
   let data, at, sheetUrl, chart, editItem, toastTimer, busy = false;
   let route = 'overview', month, selected, dimension = 'category', chartPeriod = 12;
-  const filter = { search: '', status: '', category: '', sort: 'name' };
+  let spendPeriod = 'monthly', showFilters = false;
+  const filter = { search: '', status: '', category: '', sort: compactLayout.matches ? 'renewal' : 'name' };
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
   const i = icon => '<i data-lucide="' + icon + '" aria-hidden="true"></i>';
   const cap = value => value[0].toUpperCase() + value.slice(1);
@@ -125,7 +128,9 @@
   const action = (name, label, icon, style = 'secondary', extra = '') => '<button type="button" class="' + style + '" data-action="' + name + '" ' + extra + '>' + (icon ? i(icon) : '') + (label ? esc(label) : '') + '</button>';
   const openLink = (to, label) => '<a class="text-button" href="#' + to + '" target="_self">' + label + ' ' + i('arrow-right') + '</a>';
   function heading() {
-    return '<div class="heading"><div><h1>' + routes[route][0] + '</h1><p>' + subtitles[route] + '</p></div>' + (route === 'overview' ? '<span class="date-chip">' + i('calendar-days') + esc(dateLabel(at, { day:'numeric',month:'long',year:'numeric' })) + '</span>' : '') + '</div>';
+    const title = '<h1>' + routes[route][0] + '</h1>';
+    if (route === 'subscriptions' && compactLayout.matches) return '<div class="heading subscription-heading">' + title + '</div>';
+    return '<div class="heading"><div>' + title + '<p>' + subtitles[route] + '</p></div>' + (route === 'overview' ? '<span class="date-chip">' + i('calendar-days') + esc(dateLabel(at, { day:'numeric',month:'long',year:'numeric' })) + '</span>' : '') + '</div>';
   }
   function metric(icon, kind, label, value, detail) {
     return '<article class="metric ' + kind + '"><span class="metric-icon ' + kind + '">' + i(icon) + '</span><span class="metric-label">' + label + '</span><strong class="metric-value">' + esc(value) + '</strong><small>' + esc(detail) + '</small></article>';
@@ -161,7 +166,11 @@
   function option(value, label, selected) { return '<option value="' + esc(value) + '"' + (value === selected ? ' selected' : '') + '>' + esc(label) + '</option>'; }
   function filtered(summary) {
     const text = filter.search.trim().toLowerCase();
-    const next = new Map([...summary.upcoming].reverse().map(event => [event.item.id, event.date]));
+    const next = new Map();
+    for (const event of summary.upcoming) {
+      if ((compactLayout.matches && event.paid) || next.has(event.item.id)) continue;
+      next.set(event.item.id, event.date);
+    }
     const select = data.subscriptions.filter(item => (!filter.status || item.status === filter.status) && (!filter.category || item.category === filter.category) &&
       (!text || [item.name,item.category,item.tags,item.payer,item.beneficiary,item.method,item.owner,item.notes,item.website].some(value => value.toLowerCase().includes(text))));
     return select.sort((a,b) => {
@@ -173,8 +182,47 @@
       return a.name.localeCompare(b.name);
     });
   }
+  function spendSummary(summary) {
+    return '<section class="spend-card" aria-label="Recurring spending">' +
+      '<div class="spend-caption">' + i('wallet') + '<span>Recurring spend</span><span class="spend-count">' + summary.active + ' active</span></div>' +
+      '<strong class="spend-value" aria-live="polite">' + esc(money(summary.normalized * spendingPeriods[spendPeriod][1])) + '</strong>' +
+      '<div class="spend-periods" role="group" aria-label="Spending period">' +
+      Object.entries(spendingPeriods).map(([key,[label]]) => action('spend-period', label, '', 'spend-period', 'data-period="' + key + '" aria-pressed="' + (spendPeriod === key) + '"')).join('') +
+      '</div></section>';
+  }
+  function subscriptionResults(summary) {
+    const items = filtered(summary);
+    if (!compactLayout.matches || !items.length) return table(items, summary);
+    const next = new Map();
+    for (const event of summary.upcoming) if (!event.paid && !next.has(event.item.id)) next.set(event.item.id, event);
+    return '<ul class="plan-list">' + items.map(item => {
+      const event = next.get(item.id);
+      let detail = item.category;
+      if (item.status !== 'active') detail = cap(item.status);
+      else if (event) {
+        const when = event.date === at ? 'today' : dateLabel(event.date, event.date.slice(0,4) === at.slice(0,4)
+          ? { day:'numeric',month:'short' } : { day:'numeric',month:'short',year:'numeric' });
+        const kind = event.kind === 'trial' ? 'Trial ends' : event.kind === 'upfront' ? 'Upfront' : event.manual ? 'Manual renewal' : 'Renews';
+        detail = kind + ' ' + when;
+      }
+      const charge = event?.amount ?? Ledger.price(item, at);
+      return '<li><button type="button" class="plan-row" data-action="edit" data-id="' + esc(item.id) + '">' +
+        service(item) + '<span class="plan-copy"><strong>' + esc(item.name) + '</strong><small>' + esc(detail) + '</small></span>' +
+        '<span class="plan-price"><strong>' + esc(charge ? money(charge / 100, item.currency) : 'Free') + '</strong><small>' + labels[item.plan] + '</small></span>' +
+        i('chevron-right') + '</button></li>';
+    }).join('') + '</ul>';
+  }
   function subscriptions(summary) {
-    return '<div class="filters"><label class="search">' + i('search') + '<input type="search" id="search" aria-label="Search subscriptions" placeholder="Search subscriptions…" value="' + esc(filter.search) + '"></label><select id="status-filter" aria-label="Filter by status">' + option('','All statuses',filter.status) + Ledger.statuses.map(value => option(value,cap(value),filter.status)).join('') + '</select><select id="category-filter" aria-label="Filter by category">' + option('','All categories',filter.category) + [...new Set(data.subscriptions.map(item => item.category))].sort().map(value => option(value,value,filter.category)).join('') + '</select><select id="sort-filter" aria-label="Sort subscriptions">' + option('name','Service name',filter.sort) + option('amount','Highest amount',filter.sort) + option('renewal','Next renewal',filter.sort) + '</select></div><section class="panel table-panel" id="subscription-results" aria-label="Subscriptions">' + table(filtered(summary), summary) + '</section>';
+    const compact = compactLayout.matches;
+    const activeFilter = Boolean(filter.status || filter.category || filter.sort !== 'renewal');
+    const filters = '<div class="plan-filters" id="plan-filters"' + (compact && !showFilters ? ' hidden' : '') + '>' +
+      '<select id="status-filter" aria-label="Filter by status">' + option('','All statuses',filter.status) + Ledger.statuses.map(value => option(value,cap(value),filter.status)).join('') + '</select>' +
+      '<select id="category-filter" aria-label="Filter by category">' + option('','All categories',filter.category) + [...new Set(data.subscriptions.map(item => item.category))].sort().map(value => option(value,value,filter.category)).join('') + '</select>' +
+      '<select id="sort-filter" aria-label="Sort subscriptions">' + option('name','Service name',filter.sort) + option('amount','Highest amount',filter.sort) + option('renewal','Next renewal',filter.sort) + '</select></div>';
+    return (compact ? warnings(summary) + spendSummary(summary) : '') +
+      '<div class="filters"><label class="search">' + i('search') + '<input type="search" id="search" aria-label="Search subscriptions" placeholder="Search subscriptions…" value="' + esc(filter.search) + '"></label>' +
+      (compact ? action('toggle-filters', '', 'sliders-horizontal', 'icon-button' + (activeFilter ? ' filters-active' : ''), 'id="filter-toggle" aria-label="Filters and sort" aria-controls="plan-filters" aria-expanded="' + showFilters + '"') : '') +
+      filters + '</div><section class="' + (compact ? 'plan-results' : 'panel table-panel') + '" id="subscription-results" aria-label="Subscription results">' + subscriptionResults(summary) + '</section>';
   }
   function calendar() {
     const monthEnd = Ledger.addMonths(month,1);
@@ -256,7 +304,11 @@
     bootstrapTheme();
     if (!live) $('#demo-label').lastChild.textContent = data.subscriptions.some(item => item.id.startsWith('sample-')) ? ' Sample data' : ' Local demo';
     const summary = Ledger.report(data, at, dimension);
-    $('#nav').innerHTML = Object.entries(routes).map(([key,[label,icon]]) => '<a class="nav-link" href="#' + key + '" target="_self"' + (key === route ? ' aria-current="page"' : '') + '>' + i(icon) + '<span>' + label + '</span></a>').join('');
+    const navigation = compactLayout.matches ? ['subscriptions','overview','calendar','insights','settings'] : Object.keys(routes);
+    $('#nav').innerHTML = navigation.map(key => {
+      const [label,icon] = routes[key];
+      return '<a class="nav-link" href="#' + key + '" target="_self"' + (key === route ? ' aria-current="page"' : '') + '>' + i(icon) + '<span>' + label + '</span></a>';
+    }).join('');
     $('#crumb').textContent = routes[route][0];
     const views = { overview, subscriptions, calendar, insights, settings:settingsScreen };
     main.innerHTML = heading() + views[route](summary);
@@ -279,11 +331,11 @@
     editItem = { ...item, prices:[...item.prices], payments:[...item.payments] };
     const catalog = CATALOG.map((entry,index) => action('catalog','','','secondary','data-index="' + index + '"').replace('</button>', service(entry) + esc(entry.name) + '</button>')).join('');
     const categories = [...new Set([...Ledger.categories, ...data.subscriptions.map(row => row.category), item.category])];
-    dialog.innerHTML = '<form id="subscription-form"><div class="dialog-head"><div><h2 id="dialog-title">' + (existing ? 'Edit subscription' : 'Add subscription') + '</h2>' + (existing ? '<span class="badge ' + item.status + '">' + cap(item.status) + '</span>' : '') + '</div>' +
+    dialog.innerHTML = '<form id="subscription-form"><div class="dialog-head"><div class="editor-title">' + (existing ? service(item) : '') + '<div><h2 id="dialog-title">' + (existing ? esc(item.name) : 'Add subscription') + '</h2>' + (existing ? '<span class="badge ' + item.status + '">' + cap(item.status) + '</span>' : '') + '</div></div>' +
       action('close','','x','icon-button','aria-label="Close editor"') + '</div><div class="dialog-body">' +
       (!existing ? '<h3>Service catalog</h3><div class="catalog">' + catalog + '</div>' : '') +
       '<div class="form-grid">' +
-      input('name','Service name',item.name,'required maxlength="120" placeholder="e.g. Netflix" autofocus') +
+      input('name','Service name',item.name,'required maxlength="120" placeholder="e.g. Netflix"') +
       input('amount', existing && item.prices.length ? 'Initial price' : 'Amount', existing || item.name ? item.amount / 100 : '', 'required inputmode="decimal" placeholder="0.00"') +
       select('plan','Billing cycle', Ledger.plans.map(plan => [plan,labels[plan]]), item.plan) +
       input('start','Start date',item.start,'type="date" required') +
@@ -317,7 +369,7 @@
     updatePlan(item);
     if (!dialog.open) dialog.showModal();
     refreshIcons(dialog);
-    dialog.querySelector('[name=name]').focus();
+    dialog.querySelector(compactLayout.matches ? '[data-action=close]' : '[name=name]').focus();
   }
   function updatePlan(values) {
     const plan = values.plan;
@@ -433,6 +485,18 @@
   async function handleAction(button) {
     const { action: command, id, index, date, type, key } = button.dataset;
     if (!data || busy) return;
+    if (command === 'spend-period') {
+      spendPeriod = button.dataset.period;
+      $('.spend-value').textContent = money(Ledger.report(data, at).normalized * spendingPeriods[spendPeriod][1]);
+      for (const control of document.querySelectorAll('.spend-period')) control.setAttribute('aria-pressed', String(control === button));
+      return;
+    }
+    if (command === 'toggle-filters') {
+      showFilters = !showFilters;
+      $('#plan-filters').hidden = !showFilters;
+      button.setAttribute('aria-expanded', String(showFilters));
+      return;
+    }
     if (command === 'add') { showEditor(); return; }
     if (command === 'edit') { showEditor(data.subscriptions.find(item => item.id === id),true); return; }
     if (command === 'close') { dialog.close(); return; }
@@ -512,7 +576,7 @@
   }
   function changeRoute() {
     const target = location.hash.slice(1);
-    route = Object.hasOwn(routes,target) ? target : 'overview';
+    route = Object.hasOwn(routes,target) ? target : compactLayout.matches ? 'subscriptions' : 'overview';
     render();
     main.focus({ preventScroll:true });
     window.scrollTo(0,0);
@@ -541,7 +605,7 @@
     if (event.target.id !== 'search') return;
     filter.search = event.target.value;
     const summary = Ledger.report(data,at);
-    $('#subscription-results').innerHTML = table(filtered(summary),summary);
+    $('#subscription-results').innerHTML = subscriptionResults(summary);
     refreshIcons(main);
   });
   document.addEventListener('change', async event => {
@@ -572,6 +636,7 @@
   }, true);
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   window.addEventListener('hashchange',changeRoute);
+  compactLayout.addEventListener('change', changeRoute);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (data?.settings.theme === 'system') render(); });
   (async () => {
     try {
