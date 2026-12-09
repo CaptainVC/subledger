@@ -147,3 +147,15 @@ test('Calendar updates the existing all-day event and removes paused renewals', 
   app.runReminders_();
   assert.equal(calendar.size,0);
 });
+
+test('standalone editor setup requires a spreadsheet ID and matching owner session', () => {
+  const { app, setActive, writes } = fixture();
+  assert.throws(() => app.setupStandalone_(), /SHEET_ID/);
+  app.properties_().setProperties({ SHEET_ID: 'private-sheet' });
+  setActive('other@example.com');
+  assert.throws(() => app.setupStandalone_(), /account/);
+  setActive(owner);
+  app.setupStandalone_();
+  assert.equal(writes(),1);
+  assert.equal(app.loadLedger().data.subscriptions.length,0);
+});

@@ -21,10 +21,23 @@ function owner_(scheduled = false) {
 
 // Run from the editor of a private, spreadsheet-bound Apps Script project.
 function setup() {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  if (!book) throw new Error('Run setup from the script editor attached to your private spreadsheet.');
+  initializeLedger_(book);
+}
+
+// Run from the Apps Script editor for a standalone project. The trailing
+// underscore keeps this function private to Apps Script and out of browser RPC.
+function setupStandalone_() {
+  const sheetId = properties_().getProperty('SHEET_ID');
+  if (!sheetId || !/^[a-zA-Z0-9_-]+$/.test(sheetId)) throw new Error('Set the SHEET_ID script property to your private spreadsheet ID.');
+  initializeLedger_(SpreadsheetApp.openById(sheetId));
+}
+
+function initializeLedger_(book) {
   const active = Session.getActiveUser().getEmail().toLowerCase();
   const effective = Session.getEffectiveUser().getEmail().toLowerCase();
-  const book = SpreadsheetApp.getActiveSpreadsheet();
-  if (!book || !active || active !== effective) throw new Error('Run setup from the script editor attached to your private spreadsheet.');
+  if (!active || active !== effective) throw new Error('Run setup with the Google account that will own the ledger.');
   locked_(() => {
     const savedOwner = properties_().getProperty('OWNER_EMAIL');
     const savedBook = properties_().getProperty('SHEET_ID');
