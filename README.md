@@ -6,6 +6,7 @@ SubLedger is a personal subscription and recurring-expense ledger. The deployed 
 - [Architecture and data model](docs/architecture.md)
 - [Screen designs and navigation](docs/design.md)
 - [Deploy, update, back up and restore](docs/operations.md)
+- [Deploy updates automatically from GitHub](docs/github-deployment.md)
 
 ## Run locally
 
