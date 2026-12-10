@@ -9,6 +9,7 @@
   const compactLayout = matchMedia('(max-width: 700px)');
   const routes = {
     overview: ['Overview','layout-dashboard'], subscriptions: ['Subscriptions','layers-3'],
+    recharges: ['Mobile recharges','smartphone'],
     calendar: ['Calendar','calendar-days'], insights: ['Insights','chart-no-axes-combined'], settings: ['Settings','settings-2']
   };
   const labels = {
@@ -19,6 +20,7 @@
   const subtitles = {
     overview: 'Your subscriptions and recurring expenses, at a glance.',
     subscriptions: 'Manage plans, renewals and payment history.',
+    recharges: 'Track prepaid packs, payments and upcoming expiries.',
     calendar: 'See exactly when your subscriptions are due.',
     insights: 'Understand where your recurring spend goes.',
     settings: 'Manage preferences, reminders and your data.'
@@ -32,6 +34,8 @@
   let weeklyBackups = [], weeklyBackupError = '';
   let driveConfig, driveStatus, driveError = '', drivePending = false, driveBusy = false, driveRetry;
   const filter = { search: '', status: '', category: '', sort: compactLayout.matches ? 'renewal' : 'name' };
+  const rechargeFilter = { search:'', status:'' };
+  const rechargeStatuses = { current:'In use', queued:'Queued', expired:'Expired', logged:'Logged', pending:'Payment pending', failed:'Failed', refunded:'Refunded' };
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
   const i = icon => '<i data-lucide="' + icon + '" aria-hidden="true"></i>';
   const cap = value => value[0].toUpperCase() + value.slice(1);
@@ -130,6 +134,7 @@
     }
   }
   function service(item, eager = false) {
+    if (item.recharge) return '<span class="service-icon recharge-icon" aria-hidden="true">' + i('smartphone') + '</span>';
     if (item.icon) return '<span class="service-icon"><img alt="" src="' + esc(item.icon) + '"></span>';
     const host = Ledger.host(item.website || '');
     const known = CATALOG.find(entry => item.name.toLowerCase() === entry.name.toLowerCase() || host === entry.domain);
@@ -155,10 +160,19 @@
     return summary.missing.length ? '<p class="notice">Add reporting rates in Settings to include ' + esc(summary.missing.join(', ')) + ' in totals.</p>' : '';
   }
   function lines(events) {
-    return events.length ? '<div class="upcoming-list">' + events.map(event => '<div class="upcoming-row"><button class="service-label table-service" data-action="edit" data-id="' + esc(event.item.id) + '">' + service(event.item) + '<span class="service-copy"><strong>' + esc(event.item.name) + '</strong><small>' + esc(event.kind === 'trial' ? 'Trial ends' : event.manual ? 'Manual renewal' : event.kind === 'upfront' ? 'Upfront payment' : 'Auto-renews') + '</small></span></button><span class="line-amount"><strong>' + esc(event.amount ? money(event.amount / 100, event.item.currency) : 'Free') + '</strong><small>' + esc(event.paid ? 'Paid · ' + dateLabel(event.date) : event.remaining < event.amount ? money(event.remaining / 100,event.item.currency) + ' left · ' + dateLabel(event.date) : dateLabel(event.date)) + '</small></span></div>').join('') + '</div>' : empty('calendar-check','No scheduled charges in this period.');
+    return events.length ? '<div class="upcoming-list">' + events.map(event => {
+      const expiry = event.kind === 'recharge-expiry';
+      const label = expiry ? 'Mobile plan expires' : event.kind === 'recharge-purchase' ? 'Recharge paid'
+        : event.kind === 'trial' ? 'Trial ends' : event.manual ? 'Manual renewal' : event.kind === 'upfront' ? 'Upfront payment' : 'Auto-renews';
+      const detail = event.item.recharge ? label + ' · ' + event.item.recharge.line : label;
+      return '<div class="upcoming-row"><button class="service-label table-service" data-action="edit" data-id="' + esc(event.item.id) + '">' +
+        service(event.item) + '<span class="service-copy"><strong>' + esc(event.item.name) + '</strong><small>' + esc(detail) + '</small></span></button>' +
+        '<span class="line-amount">' + (expiry ? '' : '<strong>' + esc(event.amount ? money(event.amount / 100, event.item.currency) : 'Free') + '</strong>') +
+        '<small>' + esc(event.paid ? 'Paid · ' + dateLabel(event.date) : event.remaining < event.amount ? money(event.remaining / 100,event.item.currency) + ' left · ' + dateLabel(event.date) : dateLabel(event.date)) + '</small></span></div>';
+    }).join('') + '</div>' : empty('calendar-check','No charges or expiries in this period.');
   }
   function table(items, summary) {
-    if (!items.length) return empty('layers-3', data.subscriptions.length ? 'No subscriptions match these filters.' : 'Add your first subscription to start tracking.');
+    if (!items.length) return empty('layers-3', data.subscriptions.some(item => !item.recharge) ? 'No subscriptions match these filters.' : 'Add your first subscription to start tracking.');
     const next = new Map();
     for (const event of summary.upcoming) if (!next.has(event.item.id)) next.set(event.item.id, event.date);
     return '<div class="table-scroll"><table><thead><tr><th scope="col">Service</th><th scope="col">Category</th><th scope="col">Billing cycle</th><th scope="col">Amount</th><th scope="col">Next renewal</th><th scope="col">Status</th></tr></thead><tbody>' + items.map(item =>
@@ -177,7 +191,7 @@
       metric('calendar-clock','orange','Upcoming renewals',next.length,'In the next 30 days') +
       '</section><div class="dashboard-grid"><section class="panel chart-panel"><div class="panel-head"><div><h2>Projected spending</h2><p>Scheduled cash outflow over the next year</p></div><select id="chart-period" class="chart-tag" aria-label="Chart period">' + option('12','Next 12 months',String(chartPeriod)) + option('6','Next 6 months',String(chartPeriod)) + '</select></div>' + chartMarkup() +
       '</section><section class="panel"><div class="panel-head"><div><h2>Upcoming renewals</h2><p>Your next scheduled charges</p></div>' + openLink('calendar','Calendar') + '</div>' + lines(next.slice(0,4)) + '</section></div>' +
-      '<section class="panel table-panel"><div class="panel-head"><div><h2>Your subscriptions</h2></div>' + openLink('subscriptions','View all') + '</div>' + table(data.subscriptions.slice(0,5), summary) + '</section>';
+      '<section class="panel table-panel"><div class="panel-head"><div><h2>Your subscriptions</h2></div>' + openLink('subscriptions','View all') + '</div>' + table(data.subscriptions.filter(item => !item.recharge).slice(0,5), summary) + '</section>';
   }
   function option(value, label, selected) { return '<option value="' + esc(value) + '"' + (value === selected ? ' selected' : '') + '>' + esc(label) + '</option>'; }
   function filtered(summary) {
@@ -187,7 +201,7 @@
       if ((compactLayout.matches && event.paid) || next.has(event.item.id)) continue;
       next.set(event.item.id, event.date);
     }
-    const select = data.subscriptions.filter(item => (!filter.status || item.status === filter.status) && (!filter.category || item.category === filter.category) &&
+    const select = data.subscriptions.filter(item => !item.recharge && (!filter.status || item.status === filter.status) && (!filter.category || item.category === filter.category) &&
       (!text || [item.name,item.category,item.tags,item.payer,item.beneficiary,item.method,item.owner,item.notes,item.website].some(value => value.toLowerCase().includes(text))));
     return select.sort((a,b) => {
       if (filter.sort === 'amount') {
@@ -208,7 +222,7 @@
   }
   function subscriptionResults(summary) {
     const items = filtered(summary);
-    if (local && !data.subscriptions.length) {
+    if (local && !data.subscriptions.some(item => !item.recharge)) {
       return '<div class="empty"><p>' + i('layers-3') + ' Add your first subscription or restore a JSON backup.</p><div class="settings-row empty-actions">' +
         action('add','Add a plan','plus','primary') + action('restore','Restore JSON','rotate-ccw') + '</div></div>';
     }
@@ -237,18 +251,78 @@
     const activeFilter = Boolean(filter.status || filter.category || filter.sort !== 'renewal');
     const filters = '<div class="plan-filters" id="plan-filters"' + (compact && !showFilters ? ' hidden' : '') + '>' +
       '<select id="status-filter" aria-label="Filter by status">' + option('','All statuses',filter.status) + Ledger.statuses.map(value => option(value,cap(value),filter.status)).join('') + '</select>' +
-      '<select id="category-filter" aria-label="Filter by category">' + option('','All categories',filter.category) + [...new Set(data.subscriptions.map(item => item.category))].sort().map(value => option(value,value,filter.category)).join('') + '</select>' +
+      '<select id="category-filter" aria-label="Filter by category">' + option('','All categories',filter.category) + [...new Set(data.subscriptions.filter(item => !item.recharge).map(item => item.category))].sort().map(value => option(value,value,filter.category)).join('') + '</select>' +
       '<select id="sort-filter" aria-label="Sort subscriptions">' + option('name','Service name',filter.sort) + option('amount','Highest amount',filter.sort) + option('renewal','Next renewal',filter.sort) + '</select></div>';
-    return (compact ? warnings(summary) + spendSummary(summary) : '') +
+    return planNavigation() + (compact ? warnings(summary) + spendSummary(summary) : '') +
       '<div class="filters"><label class="search">' + i('search') + '<input type="search" id="search" aria-label="Search subscriptions" placeholder="Search subscriptions…" value="' + esc(filter.search) + '"></label>' +
       (compact ? action('toggle-filters', '', 'sliders-horizontal', 'icon-button' + (activeFilter ? ' filters-active' : ''), 'id="filter-toggle" aria-label="Filters and sort" aria-controls="plan-filters" aria-expanded="' + showFilters + '"') : '') +
       filters + '</div><section class="' + (compact ? 'plan-results' : 'panel table-panel') + '" id="subscription-results" aria-label="Subscription results">' + subscriptionResults(summary) + '</section>';
+  }
+  function planNavigation() {
+    return '<nav class="plan-switch" aria-label="Plan type">' + [['subscriptions','Subscriptions','layers-3'],['recharges','Recharges','smartphone']]
+      .map(([key,label,icon]) => '<a href="#' + key + '" target="_self"' + (route === key ? ' aria-current="page"' : '') +
+        (key === 'subscriptions' ? ' aria-label="Subscription plans"' : '') + '>' + i(icon) + esc(label) + '</a>').join('') + '</nav>';
+  }
+  function rechargeResults() {
+    const needle = rechargeFilter.search.trim().toLowerCase();
+    const soon = Ledger.addDays(at,7);
+    const rows = data.subscriptions.filter(item => item.recharge).map(item => {
+      const end = Ledger.rechargeEnd(item,data.subscriptions);
+      return { item,end,status:Ledger.rechargeState(item,at,end) };
+    });
+    const groups = new Map();
+    for (const row of rows) {
+      const { item,status } = row;
+      const { line,last4,operator,kind,data:allowance,reference } = item.recharge;
+      if (rechargeFilter.status === 'expiring' ? !row.end || row.end < at || row.end > soon :
+        rechargeFilter.status && rechargeFilter.status !== status) continue;
+      if (needle && ![line,last4,operator,item.name,Ledger.rechargeKinds[kind],allowance,reference,item.beneficiary].some(value => value.toLowerCase().includes(needle))) continue;
+      const key = [operator.toLowerCase(),line.toLowerCase(),last4].join('\u001f');
+      if (!groups.has(key)) groups.set(key,{line,last4,operator,rows:[]});
+      groups.get(key).rows.push(row);
+    }
+    if (!rows.length) return '<div class="empty recharge-empty">' + i('smartphone') + '<p>Add a prepaid recharge to track validity and spending.</p>' +
+      '<div class="settings-row empty-actions">' + action('add-recharge','Add a recharge','plus','primary') + '</div></div>';
+    if (!groups.size) return empty('search','No recharges match these filters.');
+    return [...groups.values()].sort((a,b) => a.line.localeCompare(b.line) || a.operator.localeCompare(b.operator)).map(group =>
+      '<section class="panel recharge-line"><div class="panel-head"><div><h2>' + esc(group.line) + '</h2>' +
+      '<p>' + esc(group.operator + (group.last4 ? ' · •••• ' + group.last4 : '')) + '</p></div></div>' +
+      '<ul class="plan-list recharge-list">' + group.rows.sort((a,b) => {
+        const priority = { current:0,queued:1,pending:2 };
+        return (priority[a.status] ?? 3) - (priority[b.status] ?? 3) || b.item.recharge.purchased.localeCompare(a.item.recharge.purchased);
+      }).map(rechargeRow).join('') + '</ul></section>').join('');
+  }
+  function rechargeRow({item,end,status}) {
+    const pack = item.recharge;
+    let detail = 'Purchased ' + dateLabel(pack.purchased);
+    if (status === 'current') {
+      const left = Ledger.daysBetween(at,end);
+      detail = left === 0 ? 'Expires today' : 'Expires ' + dateLabel(end) + ' · ' + left + ' day' + (left === 1 ? '' : 's') + ' left';
+    } else if (status === 'queued') detail = pack.queued ? 'Waiting for activation' : 'Starts ' + dateLabel(item.start);
+    else if (status === 'expired') detail = 'Expired ' + dateLabel(end);
+    else if (status === 'refunded') detail = 'Refunded ' + dateLabel(pack.refundDate);
+    else if (status === 'logged' && pack.validity === 'base') detail = 'Base plan expiry unknown';
+    return '<li><button type="button" class="plan-row" data-action="edit" data-id="' + esc(item.id) + '">' +
+      '<span class="plan-copy"><strong>' + esc(item.name) + '</strong><small>' + esc(detail) + '</small>' +
+      (pack.data || pack.talktime ? '<small>' + esc([pack.data,pack.talktime].filter(Boolean).join(' · ')) + '</small>' : '') + '</span>' +
+      '<span class="plan-price"><strong>' + esc(money(item.amount / 100,item.currency)) + '</strong><small>' + esc(rechargeStatuses[status]) + '</small></span>' + i('chevron-right') + '</button></li>';
+  }
+  function recharges(summary) {
+    const expiring = Ledger.rechargeEvents(data.subscriptions,at,Ledger.addDays(at,8)).length;
+    return planNavigation() + warnings(summary) + '<section class="metrics recharge-metrics" aria-label="Recharge summary">' +
+      metric('wallet','hero','Recharge spend this month',money(summary.rechargePaid - summary.rechargeRefunds),'Paid less refunds') +
+      metric('calendar-clock','orange','Expiring soon',expiring,'Today and the next 7 days') + '</section>' +
+      '<div class="filters"><label class="search">' + i('search') + '<input type="search" id="recharge-search" aria-label="Search recharges" placeholder="Search recharges…" value="' + esc(rechargeFilter.search) + '"></label>' +
+      '<select id="recharge-status" aria-label="Filter recharge status">' + option('','All statuses',rechargeFilter.status) + option('expiring','Expiring soon',rechargeFilter.status) +
+      Object.entries(rechargeStatuses).map(([value,label]) => option(value,label,rechargeFilter.status)).join('') +
+      '</select></div><div id="recharge-results">' + rechargeResults() + '</div>';
   }
   function calendar() {
     const monthEnd = Ledger.addMonths(month,1);
     const first = Ledger.addDays(month, -new Date(month + 'T00:00:00Z').getUTCDay());
     const last = Ledger.addDays(first, 42);
-    const events = data.subscriptions.flatMap(item => Ledger.occurrences(item, first, last)).sort((a,b) => a.item.name.localeCompare(b.item.name));
+    const events = [...data.subscriptions.flatMap(item => Ledger.occurrences(item, first, last)),
+      ...Ledger.rechargeEvents(data.subscriptions,first,last,true)].sort((a,b) => a.item.name.localeCompare(b.item.name));
     const counts = new Map();
     for (const event of events) counts.set(event.date, (counts.get(event.date) || 0) + 1);
     const days = Array.from({ length:42 }, (_, index) => {
@@ -257,14 +331,14 @@
       const style = (date < month || date >= monthEnd ? ' outside' : '') + (date === at ? ' today' : '');
       return '<button class="calendar-day' + style + '" data-action="day" data-date="' + date + '" aria-pressed="' + (date === selected) + '" aria-label="' + esc(dateLabel(date,{weekday:'long',day:'numeric',month:'long',year:'numeric'})) + (count ? ', ' + count + ' scheduled' : '') + '">' + Ledger.day(date) + '<span>' + (count ? '● ' + count : '') + '</span></button>';
     });
-    return '<div class="calendar-shell"><section class="panel"><div class="panel-head"><div><h2>' + esc(dateLabel(month,{month:'long',year:'numeric'})) + '</h2><p>Renewals, upfront payments and trial expirations</p></div><div class="row-actions">' + action('prev','', 'chevron-left','icon-button','aria-label="Previous month"') + action('next','', 'chevron-right','icon-button','aria-label="Next month"') + '</div></div><div class="calendar-grid">' + ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => '<span class="day-label">' + day + '</span>').join('') + days.join('') + '</div></section><section class="panel"><div class="panel-head"><div><h2>' + esc(dateLabel(selected,{weekday:'long',day:'numeric',month:'long'})) + '</h2><p>Daily agenda</p></div></div>' + lines(events.filter(event => event.date === selected).map(event => ({ ...event, paid: event.amount > 0 && event.item.payments.filter(payment => payment.type === 'payment' && payment.date === event.date).reduce((total,payment) => total + payment.amount,0) >= event.amount }))) + '</section></div>';
+    return '<div class="calendar-shell"><section class="panel"><div class="panel-head"><div><h2>' + esc(dateLabel(month,{month:'long',year:'numeric'})) + '</h2><p>Renewals, payments and mobile plan expiries</p></div><div class="row-actions">' + action('prev','', 'chevron-left','icon-button','aria-label="Previous month"') + action('next','', 'chevron-right','icon-button','aria-label="Next month"') + '</div></div><div class="calendar-grid">' + ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => '<span class="day-label">' + day + '</span>').join('') + days.join('') + '</div></section><section class="panel"><div class="panel-head"><div><h2>' + esc(dateLabel(selected,{weekday:'long',day:'numeric',month:'long'})) + '</h2><p>Daily agenda</p></div></div>' + lines(events.filter(event => event.date === selected).map(event => ({ ...event, paid:event.paid || event.amount > 0 && event.item.payments.filter(payment => payment.type === 'payment' && payment.date === event.date).reduce((total,payment) => total + payment.amount,0) >= event.amount }))) + '</section></div>';
   }
   function insights(summary) {
     const projected = summary.months.reduce((total, bucket) => total + bucket.total, 0);
     const groups = summary.groups.map(([label, value]) => '<div class="group-row"><span>' + esc(label) + '</span><strong>' + esc(money(value)) + '</strong><div class="group-track"><span style="width:' + Math.min(100, value / summary.normalized * 100) + '%"></span></div></div>').join('');
     return warnings(summary) + '<section class="metrics" aria-label="Financial totals">' +
       metric('wallet','hero','Projected cash outflow',money(projected),'From today through the next year') +
-      metric('receipt','purple','Payments this month',money(summary.actual),'Recorded payments') +
+      metric('receipt','purple','Payments this month',money(summary.actual),'Recorded payments and recharges') +
       metric('undo-2','green','Refunds this month',money(summary.refunds),'Recorded refunds') +
       metric('calculator','orange','Net paid this month',money(summary.actual - summary.refunds),'Payments less refunds') +
       '</section><div class="dashboard-grid"><section class="panel chart-panel"><div class="panel-head"><div><h2>12-month cash projection</h2><p>Includes planned manual renewals. Payments recorded on a billing date reduce that charge.</p></div></div>' + chartMarkup() +
@@ -462,13 +536,17 @@
     bootstrapTheme();
     if (!live && !local) $('#demo-label').lastChild.textContent = data.subscriptions.some(item => item.id.startsWith('sample-')) ? ' Sample data' : ' Local demo';
     const summary = Ledger.report(data, at, dimension);
-    const navigation = compactLayout.matches ? ['subscriptions','overview','calendar','insights','settings'] : Object.keys(routes);
+    const navigation = compactLayout.matches ? ['subscriptions','overview','calendar','insights','settings'] : Object.keys(routes).filter(key => key !== 'recharges');
+    const selectedNav = route === 'recharges' ? 'subscriptions' : route;
     $('#nav').innerHTML = navigation.map(key => {
       const [label,icon] = routes[key];
-      return '<a class="nav-link" href="#' + key + '" target="_self"' + (key === route ? ' aria-current="page"' : '') + '>' + i(icon) + '<span>' + label + '</span></a>';
+      return '<a class="nav-link" href="#' + key + '" target="_self"' + (key === selectedNav ? ' aria-current="page"' : '') + '>' + i(icon) + '<span>' + label + '</span></a>';
     }).join('');
     $('#crumb').textContent = routes[route][0];
-    const views = { overview, subscriptions, calendar, insights, settings:settingsScreen };
+    const addLabel = route === 'recharges' ? 'Add recharge' : 'Add subscription';
+    $('.top-add').setAttribute('aria-label',addLabel);
+    $('.top-add span').textContent = addLabel;
+    const views = { overview, subscriptions, recharges, calendar, insights, settings:settingsScreen };
     main.innerHTML = heading() + views[route](summary);
     refreshIcons();
     drawChart(summary);
@@ -478,6 +556,126 @@
       id: uuid(), name:'', amount:0, currency:data.settings.currency, plan:'monthly', start:at,
       category:'Other', status:'active', auto:true, convert:false, prices:[], payments:[], interval:1, unit:'month'
     };
+  }
+  function makeRecharge() {
+    return { ...makeItem(), currency:'INR', category:'Utilities', recharge:{
+      operator:'', line:'', kind:'base', purchased:at, validity:'days', days:28, outcome:'paid', queued:false
+    }};
+  }
+  function showRechargeEditor(item = makeRecharge(), existing = false) {
+    editItem = item;
+    const pack = item.recharge;
+    const operators = [['','Choose operator'],...Ledger.rechargeOperators.map(value => [value,value])];
+    const knownOperator = !pack.operator || Ledger.rechargeOperators.includes(pack.operator);
+    const lineNames = [...new Set(data.subscriptions.filter(record => record.recharge).map(record => record.recharge.line))].sort();
+    const section = (id, body) => '<fieldset class="form-grid full" id="' + id + '">' + body + '</fieldset>';
+    dialog.innerHTML = '<form id="recharge-form" data-purchase="' + esc(pack.purchased) + '"><header class="dialog-head"><div class="editor-toolbar">' +
+      action('close','','x','icon-button editor-close','aria-label="Close editor"') +
+      '<button class="primary editor-save" type="submit">' + i('check') + ' Save <span class="sr-only">recharge</span></button></div>' +
+      '<div class="editor-heading"><h2 id="dialog-title" tabindex="-1">' + (existing ? esc(item.name) : 'Add recharge') + '</h2></div>' +
+      '<p class="form-message" id="form-message" role="alert"></p></header><div class="dialog-body">' +
+      '<section class="editor-group recharge-editor-group"><h3>Mobile line and pack</h3><div class="form-grid">' +
+      input('line','Line nickname',pack.line,'required maxlength="80" list="recharge-lines" placeholder="e.g. Personal SIM"') +
+      input('last4','Last 4 digits',pack.last4,'maxlength="4" pattern="[0-9]{4}" inputmode="numeric" placeholder="Optional"') +
+      '<datalist id="recharge-lines">' + lineNames.map(value => '<option value="' + esc(value) + '"></option>').join('') + '</datalist>' +
+      select('operator','Operator',operators,knownOperator ? pack.operator : 'Other','required') +
+      select('kind','Pack type',Object.entries(Ledger.rechargeKinds),pack.kind) +
+      section('recharge-operator',input('otherOperator','Operator name',knownOperator && pack.operator !== 'Other' ? '' : pack.operator,'required maxlength="60"')) +
+      input('amount','Price',existing || item.name ? item.amount / 100 : '','required inputmode="decimal" placeholder="0.00"') +
+      input('purchased','Purchased on',pack.purchased,'type="date" required max="' + at + '"') +
+      '</div></section><section class="editor-group recharge-editor-group"><h3>Validity</h3><div class="form-grid">' +
+      '<div class="full">' + check('queued','Activation date unknown',pack.queued) + '</div>' +
+      section('recharge-activation',input('start','Activates on',item.start,'type="date" required')) +
+      select('validity','Validity type',Object.entries(Ledger.rechargeValidity),pack.validity) +
+      section('recharge-days',input('days','Validity days',pack.days || 28,'type="number" required min="1" max="1095"')) +
+      section('recharge-end',input('end','Last valid date',pack.validity === 'date' ? item.end : '','type="date" required')) +
+      '<p class="full recharge-expiry-preview" id="recharge-expiry-preview" aria-live="polite"></p>' +
+      '</div></section><section class="editor-group recharge-editor-group"><h3>Payment and allowances</h3><div class="form-grid">' +
+      select('outcome','Payment status',Object.entries(Ledger.rechargeOutcomes),pack.outcome) +
+      optionField('method',item.method) +
+      section('recharge-refunded',input('refundDate','Full refund date',pack.refundDate,'type="date" required max="' + at + '"')) +
+      input('data','Data allowance',pack.data,'maxlength="80" placeholder="e.g. 1.5 GB/day"') +
+      '</div><details class="editor-details"><summary>More details</summary><div class="form-grid">' +
+      input('name','Plan name',item.name,'maxlength="120" placeholder="Optional"') +
+      input('currency','Currency',item.currency,'required pattern="[A-Za-z]{3}" maxlength="3"') +
+      input('calls','Calls',pack.calls,'maxlength="80" placeholder="e.g. Unlimited"') +
+      input('sms','SMS',pack.sms,'maxlength="80" placeholder="e.g. 100/day"') +
+      input('talktime','Talktime credit',pack.talktime,'maxlength="80" placeholder="e.g. ₹81.75"') +
+      input('reference','Recharge reference',pack.reference,'maxlength="120"') +
+      optionField('beneficiary',item.beneficiary) + optionField('payer',item.payer) + optionField('owner',item.owner) +
+      '<label class="field full"><span>Notes</span><textarea name="notes" maxlength="2500" rows="2">' + esc(item.notes) +
+      '</textarea></label></div></details></section>' +
+      (existing ? '<section class="editor-group recharge-editor-group"><div class="row-actions wrap">' +
+        action('recharge-again','Recharge again','repeat-2','primary') + action('delete','Delete recharge','trash-2','secondary danger') +
+        '</div></section>' : '') + '</div></form>';
+    updateRechargeForm($('#recharge-form'));
+    if (!dialog.open) dialog.showModal();
+    refreshIcons(dialog);
+    $('#dialog-title').focus({ preventScroll:true });
+  }
+  function updateRechargeForm(form) {
+    const controls = form.elements;
+    const validity = controls.validity;
+    validity.querySelector('[value=base]').disabled = controls.kind.value === 'base';
+    if (controls.kind.value === 'base' && validity.value === 'base') validity.value = 'days';
+    for (const [id,show] of Object.entries({
+      'recharge-operator':controls.operator.value === 'Other',
+      'recharge-activation':!controls.queued.checked,
+      'recharge-days':validity.value === 'days',
+      'recharge-end':validity.value === 'date',
+      'recharge-refunded':controls.outcome.value === 'refunded'
+    })) {
+      const fields = $('#' + id);
+      fields.hidden = !show;
+      fields.disabled = !show;
+    }
+    let preview = '';
+    if (controls.queued.checked) preview = 'Enter the activation date when the operator starts the pack.';
+    else if (validity.value === 'base') preview = 'Uses the expiry of the base plan covering this line on activation day.';
+    else if (validity.value === 'days' && /^2\d{3}-\d{2}-\d{2}$/.test(controls.start.value) && controls.days.valueAsNumber > 0 && controls.days.validity.valid) {
+      const end = Ledger.addDays(controls.start.value,controls.days.valueAsNumber - 1);
+      preview = 'Valid through ' + dateLabel(end,{day:'numeric',month:'short',year:'numeric'});
+    }
+    $('#recharge-expiry-preview').textContent = preview;
+  }
+  function fillRechargeLine(form) {
+    const { line, operator, otherOperator, last4 } = form.elements;
+    const known = data.subscriptions.filter(item => item.recharge?.line.toLowerCase() === line.value.trim().toLowerCase())
+      .map(item => item.recharge);
+    const carriers = [...new Set(known.map(pack => pack.operator))];
+    if (!operator.value && carriers.length === 1) {
+      operator.value = Ledger.rechargeOperators.includes(carriers[0]) ? carriers[0] : 'Other';
+      if (operator.value === 'Other') otherOperator.value = carriers[0];
+    }
+    const carrier = operator.value === 'Other' ? otherOperator.value : operator.value;
+    const digits = [...new Set(known.filter(pack => pack.operator === carrier && pack.last4).map(pack => pack.last4))];
+    if (!last4.value && digits.length === 1) last4.value = digits[0];
+  }
+  function saveRecharge(form) {
+    const values = Object.fromEntries(new FormData(form));
+    const operator = values.operator === 'Other' ? values.otherOperator : values.operator;
+    const fields = Object.fromEntries(['method','beneficiary','payer','owner'].map(key => [
+      key, values[key + 'Saved'] === 'new' ? values[key] : values[key + 'Saved'].slice('value:'.length)
+    ]));
+    const item = Ledger.subscription({ ...editItem, ...fields,
+      name:values.name.trim() || operator.trim() + ' ' + Ledger.rechargeKinds[values.kind].toLowerCase(),
+      amount:Ledger.toMinor(values.amount), currency:values.currency.toUpperCase(), start:values.start,
+      end:values.end, notes:values.notes, recharge:{...values,operator,queued:values.queued === 'on',days:Number(values.days)}
+    });
+    return saveItem(item,'Recharge saved',form);
+  }
+  function rechargeAgain(item) {
+    const pack = item.recharge;
+    const latest = pack.kind === 'base' ? data.subscriptions.filter(row => row.recharge?.kind === 'base' &&
+      Ledger.sameLine(row.recharge,pack))
+      .map(row => Ledger.rechargeEnd(row,data.subscriptions)).sort().at(-1) : '';
+    const start = latest >= at ? Ledger.addDays(latest,1) : at;
+    const duration = pack.validity === 'date' && !pack.queued && item.end ? Ledger.daysBetween(item.start,item.end) + 1 : 0;
+    const reuseDays = duration > 0 && duration <= 1095;
+    showRechargeEditor({ ...item, id:uuid(), start, end:'', payments:[], prices:[], notes:'',
+      recharge:{ ...pack, purchased:at, queued:false, outcome:'paid', refundDate:'', reference:'',
+        validity:reuseDays ? 'days' : pack.validity, days:reuseDays ? duration : pack.days }
+    });
   }
   function historyMarkup() {
     return [...editItem.prices.map(price => ({ ...price, label:'Price effective', key:price.date, type:'price' })),
@@ -607,9 +805,8 @@
     };
   }
   const editorError = message => { $('#form-message').textContent = message; };
-  function saveItem(item, message) {
-    const form = $('#subscription-form');
-    const saveOptions = optionFields.filter(field => form.elements[field + 'Saved'].value === 'new');
+  function saveItem(item, message, form = $('#subscription-form')) {
+    const saveOptions = optionFields.filter(field => form.elements[field + 'Saved']?.value === 'new');
     return save({ type:'save', item, saveOptions }, message, editorError);
   }
   async function discover(website) {
@@ -718,8 +915,14 @@
       button.setAttribute('aria-expanded', String(showFilters));
       return;
     }
+    if (command === 'add-recharge' || command === 'add' && route === 'recharges') { showRechargeEditor(); return; }
     if (command === 'add') { showEditor(); return; }
-    if (command === 'edit') { showEditor(data.subscriptions.find(item => item.id === id),true); return; }
+    if (command === 'edit') {
+      const item = data.subscriptions.find(record => record.id === id);
+      if (item) (item.recharge ? showRechargeEditor : showEditor)(item,true);
+      return;
+    }
+    if (command === 'recharge-again') { rechargeAgain(editItem); return; }
     if (command === 'close') { dialog.close(); return; }
     if (command === 'theme') {
       await save({ type:'settings', settings:{ ...data.settings, theme:document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' } }, 'Appearance updated');
@@ -755,7 +958,8 @@
     }
     if (command === 'calendar-export') {
       const until = Ledger.addDays(at, 90);
-      const events = Ledger.report(data, at).upcoming.filter(event => !event.paid && event.date < until);
+      const events = [...Ledger.report(data, at).upcoming.filter(event => !event.paid && event.date < until),
+        ...Ledger.rechargeEvents(data.subscriptions,at,until)].sort((a,b) => a.date.localeCompare(b.date));
       if (!events.length) { notify('No upcoming renewals to export.'); return; }
       const leadInput = $('#preferences [name=lead]');
       if (!leadInput.reportValidity()) return;
@@ -809,7 +1013,9 @@
       return;
     }
     if (command === 'delete') {
-      if (confirm('Permanently delete ' + editItem.name + ' and its financial history?')) await save({ type:'delete', id:editItem.id }, 'Subscription deleted', editorError);
+      if (confirm('Permanently delete ' + editItem.name + ' and its financial history?')) {
+        await save({ type:'delete', id:editItem.id }, editItem.recharge ? 'Recharge deleted' : 'Subscription deleted', editorError);
+      }
       return;
     }
     if (['pause','cancel','resume','archive'].includes(command)) {
@@ -836,6 +1042,7 @@
     event.preventDefault();
     try {
       if (event.target.id === 'subscription-form') await saveDraft();
+      if (event.target.id === 'recharge-form') await saveRecharge(event.target);
       if (event.target.id === 'drive-setup') {
         const values = Object.fromEntries(new FormData(event.target));
         const endpoint = new URL(values.endpoint);
@@ -875,6 +1082,15 @@
     } catch (error) { if (dialog.open) editorError(error.message); else notify(error.message); }
   });
   document.addEventListener('input', event => {
+    if (event.target.id === 'recharge-search') {
+      rechargeFilter.search = event.target.value;
+      $('#recharge-results').innerHTML = rechargeResults();
+      refreshIcons(main);
+      return;
+    }
+    if (event.target.form?.id === 'recharge-form' && ['start','days'].includes(event.target.name)) {
+      updateRechargeForm(event.target.form);
+    }
     if (event.target.id !== 'search') return;
     filter.search = event.target.value;
     const summary = Ledger.report(data,at);
@@ -901,6 +1117,20 @@
   document.addEventListener('change', async event => {
     const element = event.target;
     try {
+      if (element.form?.id === 'recharge-form') {
+        const form = element.form;
+        if (element.name === 'line' || element.name === 'operator') fillRechargeLine(form);
+        if (element.name === 'purchased') {
+          if (form.elements.start.value === form.dataset.purchase) form.elements.start.value = element.value;
+          form.dataset.purchase = element.value;
+        }
+        updateRechargeForm(form);
+      }
+      if (element.id === 'recharge-status') {
+        rechargeFilter.status = element.value;
+        $('#recharge-results').innerHTML = rechargeResults();
+        refreshIcons(main);
+      }
       if (element.name === 'website') {
         element.value = Ledger.websiteUrl(element.value);
         if (local) updateIcon(editItem.icon || '');

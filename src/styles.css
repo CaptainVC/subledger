@@ -1859,3 +1859,114 @@ dialog textarea {
     gap: 6px;
   }
 }
+
+.plan-switch {
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 4px;
+  width: min(100%, 360px);
+  margin: 0 0 16px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+}
+.plan-switch a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 5px;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 750;
+}
+.plan-switch a[aria-current] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.plan-switch svg {
+  width: 16px;
+  height: 16px;
+}
+.recharge-metrics {
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.recharge-line {
+  margin-bottom: 12px;
+}
+.recharge-list {
+  display: grid;
+  gap: 7px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.recharge-list .plan-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) fit-content(42%) auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 65px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-alt);
+  text-align: left;
+}
+.recharge-list .plan-row > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.recharge-list strong,
+.recharge-list small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.recharge-list .plan-price {
+  text-align: right;
+}
+.service-icon.recharge-icon svg {
+  fill: none;
+  stroke: currentColor;
+}
+.recharge-empty {
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.recharge-editor-group {
+  min-width: 0;
+  padding-block: 14px;
+}
+.recharge-editor-group h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.recharge-editor-group fieldset {
+  grid-template-columns: minmax(0,1fr);
+}
+.recharge-editor-group .editor-details {
+  margin-top: 12px;
+  padding-block: 0;
+}
+.recharge-editor-group .editor-details > summary {
+  padding-block: 9px;
+}
+.recharge-expiry-preview {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.recharge-expiry-preview:empty {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .plan-switch {
+    width: 100%;
+  }
+}

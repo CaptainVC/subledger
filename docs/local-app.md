@@ -35,3 +35,11 @@ The GitHub Pages workflow publishes the static app after checks pass. To enable 
 For a different static host, give it the build command `npm run build` and the output directory `dist/pwa`. Choose a permanent HTTPS address and deploy from `main`.
 
 Once installed, the same web address serves new releases. Close and reopen the app online to load a published release. The stored JSON is separate from the offline cache.
+
+## Mobile recharges
+
+Open **Subscriptions → Recharges** to log one-off prepaid purchases by mobile line. Use a nickname and optional last four digits. Choose the operator and pack type, then enter what you paid, when you bought it, and when it activates. If the operator has queued the pack, mark its activation date unknown until the date is confirmed.
+
+For validity, enter the number of days, the operator's exact last valid date, or use **Ends with base plan** for an add-on. Day-based validity includes the activation date. An add-on inherits the end of the logged base plan covering that same line on the add-on's activation date. Talktime or balance top-ups can use **No tracked expiry**. Record any data, calls, SMS and talktime allowances, payment method, and receipt reference where useful.
+
+The recharge screen groups packs by line, shows dates and expiry countdowns, and totals paid recharges less full refunds for the month. Pending and failed purchases are listed in the recharge history. Use **Recharge again** to reuse a pack's details and propose the day after the latest known base-plan expiry. The calendar shows paid purchases and plan expiries, and local calendar exports include upcoming expiries. Recharges contribute to actual spending and have no assumed recurring charge. Both JSON backups and CSV carry recharge details.

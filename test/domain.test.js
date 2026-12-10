@@ -112,7 +112,7 @@ test('old minor units migrate and a replacement restore retains the local revisi
   const { amount, ...old } = original;
   const v1 = { version:1, revision:90, subscriptions:[{ ...old, amountMinor:amount }] };
   const data = Ledger.migrate(v1);
-  assert.equal(data.version,2);
+  assert.equal(data.version,3);
   assert.deepEqual(data.subscriptions,[original]);
   const result = Ledger.apply({ ...Ledger.blank(), revision:5 },{ type:'restore',data:v1 });
   assert.equal(result.data.revision,6);

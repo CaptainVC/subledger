@@ -25,14 +25,16 @@ const CalendarExport = (() => {
     const timestamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
     const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SubLedger//Renewals//EN', 'CALSCALE:GREGORIAN'];
     for (const event of events) {
-      const kind = event.kind === 'trial' ? 'Trial ends' : event.kind === 'upfront' ? 'Upfront payment' : event.manual ? 'Manual renewal' : 'Renewal';
+      const expiry = event.kind === 'recharge-expiry';
+      const kind = expiry ? 'Mobile plan expires' : event.kind === 'trial' ? 'Trial ends' : event.kind === 'upfront' ? 'Upfront payment' : event.manual ? 'Manual renewal' : 'Renewal';
       const summary = text(event.item.name + ' · ' + kind);
       lines.push('BEGIN:VEVENT',
         'UID:' + event.item.id + '-' + compactDate(event.date) + '@subledger',
         'DTSTAMP:' + timestamp,
         'DTSTART;VALUE=DATE:' + compactDate(event.date),
         'SUMMARY:' + summary,
-        'DESCRIPTION:' + event.item.currency + ' ' + (event.remaining / 100).toFixed(2),
+        'DESCRIPTION:' + (expiry ? text(event.item.recharge.line + ' · ' + event.item.recharge.operator)
+          : event.item.currency + ' ' + (event.remaining / 100).toFixed(2)),
         'BEGIN:VALARM',
         'ACTION:DISPLAY',
         'TRIGGER:' + (lead ? '-P' + lead + 'D' : 'PT0S'),

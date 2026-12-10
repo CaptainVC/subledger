@@ -1,12 +1,16 @@
 var Ledger = (() => {
   const DAY = 86400000;
-  const VERSION = 2;
+  const VERSION = 3;
   const plans = ['monthly', 'quarterly', 'annual', 'weekly', 'custom', 'fixed-term', 'prepaid', 'lifetime', 'free-trial'];
   const statuses = ['active', 'paused', 'cancelled', 'archived'];
   const categories = ['Entertainment', 'Productivity', 'Tech', 'Utilities', 'Health & Fitness', 'Shopping', 'Education', 'Other'];
   const optionLimits = { method:100, beneficiary:100, payer:100, owner:100, category:70 };
   const optionFields = Object.keys(optionLimits);
   const maxOptions = 150;
+  const rechargeKinds = { base:'Base plan', data:'Data add-on', talktime:'Talktime', roaming:'Roaming pack', other:'Other pack' };
+  const rechargeOutcomes = { paid:'Paid', pending:'Payment pending', failed:'Failed', refunded:'Refunded' };
+  const rechargeValidity = { days:'Number of days', date:'Exact expiry date', base:'Ends with base plan', none:'No tracked expiry' };
+  const rechargeOperators = ['Jio','Airtel','Vi','BSNL','MTNL','Other'];
   const defaults = { currency: 'INR', timezone: 'Asia/Kolkata', theme: 'light', rates: {}, reminder: 'off', lead: 3 };
   const blank = () => ({ version: VERSION, revision: 0, settings: { ...defaults, rates: {}, options:normalizeOptions() }, subscriptions: [] });
   const fail = message => { throw new Error(message); };
@@ -67,6 +71,7 @@ var Ledger = (() => {
   };
   const day = value => Number(value.slice(8));
   const addDays = (value, days) => iso(stamp(value) + days * DAY);
+  const daysBetween = (from, to) => (stamp(to) - stamp(from)) / DAY;
   function addMonths(value, months, anchor = day(value)) {
     const [year, month] = value.split('-').map(Number);
     const last = new Date(Date.UTC(year, month + months, 0)).getUTCDate();
@@ -115,15 +120,41 @@ var Ledger = (() => {
     if (normalized.length > 400 || !host(normalized)) fail('Enter a website such as example.com.');
     return normalized;
   }
+  function rechargeDetails(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Invalid mobile recharge.');
+    const purchased = date(input.purchased, true);
+    const operator = plain(input.operator, 60, 'operator');
+    const line = plain(input.line, 80, 'mobile line');
+    if (!operator || !line) fail('Enter the operator and a name for this mobile line.');
+    const last4 = plain(input.last4, 4, 'last four digits');
+    if (last4 && !/^\d{4}$/.test(last4)) fail('Enter only the last four digits of the mobile number.');
+    const kind = choice(input.kind || 'base', Object.keys(rechargeKinds), 'pack type');
+    const validity = choice(input.validity || 'none', Object.keys(rechargeValidity), 'validity type');
+    if (kind === 'base' && validity === 'base') fail('A base plan needs its own validity.');
+    const outcome = choice(input.outcome || 'paid', Object.keys(rechargeOutcomes), 'recharge outcome');
+    const refundDate = outcome === 'refunded' ? date(input.refundDate, true) : '';
+    if (refundDate && refundDate < purchased) fail('The refund date must be on or after the purchase date.');
+    return {
+      operator, line, last4, kind, purchased, validity, outcome, refundDate,
+      queued: input.queued === true,
+      days: validity === 'days' ? integer(input.days, 1, 1095, 'validity days') : null,
+      data: plain(input.data, 80, 'data allowance'), calls: plain(input.calls, 80, 'call allowance'),
+      sms: plain(input.sms, 80, 'SMS allowance'), talktime: plain(input.talktime, 80, 'talktime credit'),
+      reference: plain(input.reference, 120, 'recharge reference')
+    };
+  }
   function subscription(input) {
     if (!input || typeof input !== 'object') fail('Invalid subscription.');
     const name = plain(input.name, 120, 'service name');
     if (!name) fail('Enter a service name.');
-    const start = date(input.start, true);
-    const plan = choice(input.plan || 'monthly', plans, 'billing cycle');
-    const renewal = date(input.renewal);
-    const end = date(input.end);
-    const cancel = date(input.cancel);
+    const recharge = input.recharge == null ? null : rechargeDetails(input.recharge);
+    const start = recharge?.queued ? recharge.purchased : date(input.start, true);
+    if (recharge && start < recharge.purchased) fail('Activation must be on or after the recharge purchase.');
+    const plan = recharge ? 'prepaid' : choice(input.plan || 'monthly', plans, 'billing cycle');
+    const renewal = recharge ? '' : date(input.renewal);
+    const end = !recharge || recharge.validity === 'date' ? date(input.end, recharge?.validity === 'date')
+      : recharge.validity === 'days' && !recharge.queued ? date(addDays(start, recharge.days - 1), true) : '';
+    const cancel = recharge ? '' : date(input.cancel);
     if ([renewal, end, cancel].some(value => value && value < start)) fail('Billing, end and cancellation dates must follow the start date.');
     if (plan === 'fixed-term' && !end) fail('Enter the fixed term end date.');
     if (plan === 'free-trial' && !renewal) fail('Enter the trial expiration date.');
@@ -141,15 +172,15 @@ var Ledger = (() => {
       interval: integer(input.interval ?? 1, 1, 730, 'interval'), unit: choice(input.unit || 'month', ['day','week','month','year'], 'interval unit'),
       anchor: input.anchor == null ? null : integer(input.anchor, 1, 31, 'anchor day'),
       status: choice(input.status || 'active', statuses, 'status'),
-      auto: input.auto !== false, convert: input.convert === true,
+      auto: !recharge && input.auto !== false, convert: !recharge && input.convert === true,
       category: plain(input.category, 70, 'category') || 'Other', tags: plain(input.tags, 250, 'tags'),
       beneficiary: plain(input.beneficiary, 100, 'beneficiary'), payer: plain(input.payer, 100, 'payer'),
       owner: plain(input.owner, 100, 'account owner'), method: plain(input.method, 100, 'payment method'),
-      notes: plain(input.notes, 2500, 'notes'), prices, payments
+      notes: plain(input.notes, 2500, 'notes'), prices, payments, ...(recharge ? { recharge } : {})
     };
   }
   function migrate(input) {
-    if (!input || ![1, VERSION].includes(input.version)) fail('Unsupported backup version.');
+    if (!input || ![1, 2, VERSION].includes(input.version)) fail('Unsupported backup version.');
     const subscriptions = list(input.subscriptions, 500, 'subscription list').map(item => {
       if (input.version === 1 && item.amountMinor != null) return subscription({ ...item, amount: item.amountMinor });
       return subscription(item);
@@ -162,7 +193,10 @@ var Ledger = (() => {
     if (encoded.replace(/%[a-f0-9]{2}/gi, 'x').length > 6000000) fail('Ledger exceeds the 6 MB backup limit. Reduce the size of your icons or attachments.');
     return data;
   }
-  const fingerprint = item => [item.name.toLowerCase().replace(/\s+/g, ' '), item.start, item.plan, item.currency, item.amount, item.owner.toLowerCase(), item.beneficiary.toLowerCase(), item.payer.toLowerCase(), item.interval, item.unit].join('\u001f');
+  const fingerprint = item => item.recharge
+    ? ['recharge',item.recharge.line.toLowerCase(),item.recharge.operator.toLowerCase(),item.recharge.last4,
+      item.recharge.reference ? 'reference:' + item.recharge.reference.toLowerCase() : item.id].join('\u001f')
+    : [item.name.toLowerCase().replace(/\s+/g, ' '), item.start, item.plan, item.currency, item.amount, item.owner.toLowerCase(), item.beneficiary.toLowerCase(), item.payer.toLowerCase(), item.interval, item.unit].join('\u001f');
   function merge(current, incoming) {
     const backup = migrate(incoming);
     const options = Object.fromEntries(optionFields.map(field => [
@@ -244,8 +278,39 @@ var Ledger = (() => {
   const price = (item, at) => item.prices.reduce((value, point) => point.date <= at ? point.amount : value, item.amount);
   const projectedStatus = item => item.status === 'active' || (item.status === 'cancelled' && item.cancel);
   const eligible = (item, at) => projectedStatus(item) && (!item.end || at <= item.end) && (!item.cancel || at < item.cancel);
+  function sameLine(a, b) {
+    return sameName(a.operator, b.operator) && sameName(a.line, b.line) && a.last4 === b.last4;
+  }
+  function rechargeEnd(item, records) {
+    const pack = item.recharge;
+    if (pack.queued || pack.outcome !== 'paid') return '';
+    if (pack.validity !== 'base') return item.end;
+    const base = records.filter(row => row.recharge?.kind === 'base' && row.recharge.outcome === 'paid' && !row.recharge.queued &&
+      sameLine(pack,row.recharge) && row.start <= item.start && row.end >= item.start)
+      .sort((a,b) => b.start.localeCompare(a.start) || b.recharge.purchased.localeCompare(a.recharge.purchased))[0];
+    return base?.end || '';
+  }
+  function rechargeState(item, at, end) {
+    if (item.recharge.outcome !== 'paid') return item.recharge.outcome;
+    if (item.recharge.queued || item.start > at) return 'queued';
+    if (end) return end < at ? 'expired' : 'current';
+    return 'logged';
+  }
+  function rechargeEvents(records, from, until, includePurchases = false) {
+    const inRange = value => value && value >= from && value < until;
+    return records.filter(item => item.recharge).flatMap(item => {
+      const { purchased, outcome } = item.recharge;
+      const end = rechargeEnd(item, records);
+      const events = [];
+      if (inRange(end)) events.push({ date:end,item,amount:0,remaining:0,kind:'recharge-expiry' });
+      if (includePurchases && ['paid','refunded'].includes(outcome) && inRange(purchased)) {
+        events.push({ date:purchased,item,amount:item.amount,remaining:0,paid:true,kind:'recharge-purchase' });
+      }
+      return events;
+    });
+  }
   function occurrences(item, from, until) {
-    if (!projectedStatus(item) || from >= until) return [];
+    if (item.recharge || !projectedStatus(item) || from >= until) return [];
     const oneTime = ['prepaid','lifetime'].includes(item.plan);
     const seed = oneTime ? item.start : item.renewal || item.start;
     const unit = cadence(item);
@@ -267,7 +332,7 @@ var Ledger = (() => {
     return result;
   }
   function monthly(item, at) {
-    if (!eligible(item, at) || item.start > at || item.plan === 'free-trial' && (!item.convert || at < item.renewal)) return 0;
+    if (item.recharge || !eligible(item, at) || item.start > at || item.plan === 'free-trial' && (!item.convert || at < item.renewal)) return 0;
     const unit = cadence(item);
     if (unit.months) return price(item, at) / unit.months;
     if (unit.days) return price(item, at) * 365.2425 / (12 * unit.days);
@@ -293,7 +358,19 @@ var Ledger = (() => {
     let normalized = 0;
     let actual = 0;
     let refunds = 0;
+    let rechargePaid = 0;
+    let rechargeRefunds = 0;
     const upcoming = subscriptions.flatMap(item => {
+      if (item.recharge) {
+        const { outcome, purchased, refundDate } = item.recharge;
+        if (['paid','refunded'].includes(outcome) && purchased >= start && purchased <= at) {
+          rechargePaid += convert(item.amount, item.currency);
+        }
+        if (refundDate && refundDate >= start && refundDate <= at) {
+          rechargeRefunds += convert(item.amount, item.currency);
+        }
+        return [];
+      }
       const value = convert(monthly(item, at), item.currency);
       normalized += value;
       const label = item[dimension] || 'Unspecified';
@@ -313,7 +390,9 @@ var Ledger = (() => {
         return { ...event, remaining, paid: event.amount > 0 && remaining === 0 };
       });
     }).sort((a,b) => a.date.localeCompare(b.date) || a.item.name.localeCompare(b.item.name));
-    return { normalized, months: periods, upcoming, groups: [...groups].sort((a,b) => b[1] - a[1]), missing: [...missing].sort(), actual, refunds, active: subscriptions.filter(item => eligible(item, at) && item.start <= at).length };
+    return { normalized, months: periods, upcoming, groups: [...groups].sort((a,b) => b[1] - a[1]), missing: [...missing].sort(),
+      actual:actual + rechargePaid, refunds:refunds + rechargeRefunds, rechargePaid, rechargeRefunds,
+      active:subscriptions.filter(item => !item.recharge && eligible(item, at) && item.start <= at).length };
   }
   function reminderCandidates(data, at) {
     const { settings: prefs } = data;
@@ -324,6 +403,8 @@ var Ledger = (() => {
       notify: addDays(event.date, -prefs.lead)
     }));
   }
+  const rechargeFields = ['operator','line','last4','kind','purchased','validity','outcome','refundDate','queued','days','data','calls','sms','talktime','reference'];
+  const rechargeColumn = field => 'recharge_' + field;
   const csvFields = ['id','name','website','amount','currency','plan','interval','unit','start','renewal','anchor','end','cancel','status','auto','convert','category','tags','beneficiary','payer','owner','method','notes'];
   const csvFormula = /^[\s]*[=+@'-]/;
   const csvCell = (value, textField) => {
@@ -332,7 +413,10 @@ var Ledger = (() => {
     return '"' + safe.replace(/"/g, '""') + '"';
   };
   function exportCsv(data) {
-    return [csvFields.join(','), ...data.subscriptions.map(item => csvFields.map(field => csvCell(field === 'amount' ? (item.amount / 100).toFixed(2) : item[field], !['amount','interval','anchor'].includes(field))).join(','))].join('\r\n');
+    return [[...csvFields,...rechargeFields.map(rechargeColumn)].join(','), ...data.subscriptions.map(item => [
+      ...csvFields.map(field => csvCell(field === 'amount' ? (item.amount / 100).toFixed(2) : item[field], !['amount','interval','anchor'].includes(field))),
+      ...rechargeFields.map(field => csvCell(item.recharge?.[field], true))
+    ].join(','))].join('\r\n');
   }
   function readCsv(raw) {
     const source = raw.replace(/^\uFEFF/, '');
@@ -364,13 +448,19 @@ var Ledger = (() => {
     if (new Set(headers).size !== headers.length || rows.length > 500) fail('Invalid CSV headers or row count.');
     return rows.map(row => {
       if (row.length !== headers.length) fail('CSV rows must match the header.');
-      const item = Object.fromEntries(headers.filter(field => csvFields.includes(field)).map(field => {
+      const fields = [...csvFields,...rechargeFields.map(rechargeColumn)];
+      const item = Object.fromEntries(headers.filter(field => fields.includes(field)).map(field => {
         const value = row[headers.indexOf(field)];
         return [field, value.startsWith("'") && csvFormula.test(value.slice(1)) ? value.slice(1) : value];
       }));
-      return subscription({ ...item, id: item.id || newId(), amount: toMinor(item.amount), interval: Number(item.interval || 1), anchor: item.anchor ? Number(item.anchor) : null, auto: item.auto !== 'false', convert: item.convert === 'true' });
+      const recharge = item.recharge_kind ? Object.fromEntries(rechargeFields.map(field => [field,item[rechargeColumn(field)]])) : null;
+      if (recharge) {
+        recharge.days = Number(recharge.days || 0);
+        recharge.queued = recharge.queued === 'true';
+      }
+      return subscription({ ...item, recharge, id: item.id || newId(), amount: toMinor(item.amount), interval: Number(item.interval || 1), anchor: item.anchor ? Number(item.anchor) : null, auto: item.auto !== 'false', convert: item.convert === 'true' });
     });
   }
-  return { VERSION, plans, statuses, categories, optionLimits, defaults, blank, addDays, addMonths, today, date, day, host, websiteUrl, icon, toMinor, subscription, settings, migrate, apply, occurrences, monthly, price, report, eligible, reminderCandidates, importCsv, exportCsv };
+  return { VERSION, plans, statuses, categories, optionLimits, defaults, blank, addDays, addMonths, daysBetween, today, date, day, host, websiteUrl, icon, toMinor, subscription, settings, migrate, apply, occurrences, monthly, price, report, eligible, reminderCandidates, importCsv, exportCsv, rechargeKinds, rechargeOutcomes, rechargeOperators, rechargeValidity, rechargeEnd, rechargeState, rechargeEvents, sameLine };
 })();
 if (typeof module !== 'undefined') module.exports = Ledger;
