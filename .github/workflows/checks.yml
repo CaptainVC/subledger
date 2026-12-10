@@ -3,6 +3,8 @@ on: [push, pull_request, workflow_dispatch]
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      pages-artifact: ${{ steps.pages-artifact.outputs.name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -12,6 +14,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - id: pages-artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event.repository.private == false || vars.PUBLISH_LOCAL_APP == 'true')
+        run: echo "name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.pages-artifact.outputs.name != ''
+        with:
+          name: ${{ steps.pages-artifact.outputs.name }}
+          path: dist/pwa
   deploy:
     needs: verify
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.APPS_SCRIPT_DEPLOYMENT_ID != ''
@@ -41,7 +51,7 @@ jobs:
           GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
   publish-local-app:
     needs: verify
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event.repository.private == false || vars.PUBLISH_LOCAL_APP == 'true')
+    if: needs.verify.outputs.pages-artifact != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -55,17 +65,7 @@ jobs:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: dist/pwa
       - id: publish
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.verify.outputs.pages-artifact }}
