@@ -133,8 +133,15 @@
       busy = false;
     }
   }
+  function operatorIcon(operator) {
+    const key = operator.trim().toLowerCase();
+    if (Object.hasOwn(OPERATOR_ICONS,key)) {
+      return '<span class="service-icon recharge-brand-icon" aria-hidden="true"><img alt="" src="' + OPERATOR_ICONS[key] + '"></span>';
+    }
+    return '<span class="service-icon recharge-icon" aria-hidden="true">' + i('smartphone') + '</span>';
+  }
   function service(item, eager = false) {
-    if (item.recharge) return '<span class="service-icon recharge-icon" aria-hidden="true">' + i('smartphone') + '</span>';
+    if (item.recharge) return operatorIcon(item.recharge.operator);
     if (item.icon) return '<span class="service-icon"><img alt="" src="' + esc(item.icon) + '"></span>';
     const host = Ledger.host(item.website || '');
     const known = CATALOG.find(entry => item.name.toLowerCase() === entry.name.toLowerCase() || host === entry.domain);
@@ -285,8 +292,8 @@
       '<div class="settings-row empty-actions">' + action('add-recharge','Add a recharge','plus','primary') + '</div></div>';
     if (!groups.size) return empty('search','No recharges match these filters.');
     return [...groups.values()].sort((a,b) => a.line.localeCompare(b.line) || a.operator.localeCompare(b.operator)).map(group =>
-      '<section class="panel recharge-line"><div class="panel-head"><div><h2>' + esc(group.line) + '</h2>' +
-      '<p>' + esc(group.operator + (group.last4 ? ' · •••• ' + group.last4 : '')) + '</p></div></div>' +
+      '<section class="panel recharge-line"><div class="panel-head recharge-identity">' + operatorIcon(group.operator) +
+      '<div><h2>' + esc(group.line) + '</h2><p>' + esc(group.operator + (group.last4 ? ' · •••• ' + group.last4 : '')) + '</p></div></div>' +
       '<ul class="plan-list recharge-list">' + group.rows.sort((a,b) => {
         const priority = { current:0,queued:1,pending:2 };
         return (priority[a.status] ?? 3) - (priority[b.status] ?? 3) || b.item.recharge.purchased.localeCompare(a.item.recharge.purchased);
@@ -572,7 +579,7 @@
     dialog.innerHTML = '<form id="recharge-form" data-purchase="' + esc(pack.purchased) + '"><header class="dialog-head"><div class="editor-toolbar">' +
       action('close','','x','icon-button editor-close','aria-label="Close editor"') +
       '<button class="primary editor-save" type="submit">' + i('check') + ' Save <span class="sr-only">recharge</span></button></div>' +
-      '<div class="editor-heading"><h2 id="dialog-title" tabindex="-1">' + (existing ? esc(item.name) : 'Add recharge') + '</h2></div>' +
+      '<div class="editor-heading recharge-identity"><div id="recharge-operator-icon"></div><h2 id="dialog-title" tabindex="-1">' + (existing ? esc(item.name) : 'Add recharge') + '</h2></div>' +
       '<p class="form-message" id="form-message" role="alert"></p></header><div class="dialog-body">' +
       '<section class="editor-group recharge-editor-group"><h3>Mobile line and pack</h3><div class="form-grid">' +
       input('line','Line nickname',pack.line,'required maxlength="80" list="recharge-lines" placeholder="e.g. Personal SIM"') +
@@ -615,6 +622,14 @@
   }
   function updateRechargeForm(form) {
     const controls = form.elements;
+    const operator = controls.operator.value === 'Other' ? controls.otherOperator.value : controls.operator.value;
+    const icon = $('#recharge-operator-icon');
+    if (icon.dataset.operator !== operator) {
+      icon.dataset.operator = operator;
+      icon.hidden = !operator;
+      icon.innerHTML = operator ? operatorIcon(operator) : '';
+      refreshIcons(icon);
+    }
     const validity = controls.validity;
     validity.querySelector('[value=base]').disabled = controls.kind.value === 'base';
     if (controls.kind.value === 'base' && validity.value === 'base') validity.value = 'days';

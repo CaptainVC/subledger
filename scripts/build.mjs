@@ -21,6 +21,14 @@ const manifest = [
   const { path, hex } = brand[symbol];
   return { name, domain, category, path, color: '#' + (hex === 'FFFFFF' ? '202338' : hex), background };
 });
+const operatorIcons = {
+  airtel: brand.siAirtel.svg.replace('<svg ', '<svg fill="#' + brand.siAirtel.hex + '" '),
+  jio: await read('src/operator-icons/jio.svg'),
+  vi: await read('src/operator-icons/vi.svg')
+};
+for (const [operator, svg] of Object.entries(operatorIcons)) {
+  operatorIcons[operator] = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+}
 const font = await readFile('node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2');
 const sourceStyles = await read('src/styles.css');
 const styles = sourceStyles.replace('/* FONT */', `@font-face{font-family:Manrope;src:url(data:font/woff2;base64,${font.toString('base64')}) format('woff2');font-display:swap;font-weight:200 800}`);
@@ -37,7 +45,7 @@ const parts = {
   CHART: await read('node_modules/chart.js/dist/chart.umd.js'),
   LUCIDE: await read('node_modules/lucide/dist/umd/lucide.min.js'),
   DOMAIN: domain,
-  CATALOG: 'const CATALOG = ' + JSON.stringify(manifest) + ';',
+  CATALOG: 'const CATALOG = ' + JSON.stringify(manifest) + ';\nconst OPERATOR_ICONS = ' + JSON.stringify(operatorIcons) + ';',
   CLIENT: await read('src/client.js')
 };
 const notice = '\n<!-- Bundled third-party license notices\n' + licenses.join('\n\n').replace(/--/g, '—') + '\n-->\n';

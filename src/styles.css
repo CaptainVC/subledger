@@ -1929,6 +1929,19 @@ dialog textarea {
 .recharge-list .plan-price {
   text-align: right;
 }
+.recharge-identity {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.service-icon.recharge-brand-icon {
+  background: #fff;
+}
+.recharge-brand-icon img {
+  width: 23px;
+  height: 23px;
+}
 .service-icon.recharge-icon svg {
   fill: none;
   stroke: currentColor;
