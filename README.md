@@ -24,7 +24,7 @@ Open `http://localhost:3000/app/` for the local app or `http://localhost:3000/` 
 
 ## Build and deploy
 
-`npm run build` writes the Apps Script source files to `dist/gas`, a self-contained browser demo to `dist/demo/index.html`, and the installable website to `dist/pwa`. Chart.js, Lucide, Manrope and the service catalog artwork are bundled at build time from pinned packages. No build tools or package manager are needed in Apps Script.
+`npm run build` writes the Apps Script source files to `dist/gas`, a self-contained browser demo to `dist/demo/index.html`, and the installable website to `dist/pwa`. Chart.js, Lucide, Geist and the service catalog artwork are bundled at build time from pinned packages. No build tools or package manager are needed in Apps Script.
 
 | File | Purpose |
 | --- | --- |

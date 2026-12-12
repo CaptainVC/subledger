@@ -98,6 +98,27 @@ test('recorded payments and refunds are separate, and paid billing dates are exc
   assert.equal(partial.upcoming[0].paid,false);
 });
 
+test('monthly calendar blends actual activity and unpaid renewals without counting a paid renewal twice', () => {
+  const paid = sub({ payments:[
+    {id:'a', date:'2024-02-29', amount:70000, type:'payment'},
+    {id:'b', date:'2024-02-29', amount:50000, type:'payment'},
+    {id:'refund', date:'2024-02-09', amount:2000, type:'refund'},
+    {id:'outside', date:'2024-03-01', amount:10000, type:'payment'}
+  ] });
+  const partial = sub({ id:'partial', name:'Partial plan', payments:[
+    {id:'partial', date:'2024-02-29', amount:30000, type:'payment'}
+  ] });
+  const paused = sub({ id:'paused', status:'paused', payments:[
+    {id:'earlier', date:'2024-02-01', amount:10000, type:'payment'}
+  ] });
+  const events = Ledger.calendarActivity([paid,partial,paused],'2024-02-01','2024-03-01');
+  assert.deepEqual(events.map(event => [event.date,event.kind,event.remaining ?? event.amount]),[
+    ['2024-02-01','payment',10000], ['2024-02-09','refund',2000],
+    ['2024-02-29','payment',70000], ['2024-02-29','payment',50000],
+    ['2024-02-29','payment',30000], ['2024-02-29','renewal',90000]
+  ]);
+});
+
 test('foreign rates are explicit and groups use the reporting currency', () => {
   const item = sub({ currency:'USD', amount:1000, payer:'Self' });
   const missing = Ledger.report(snapshot([item]),'2024-02-01','payer');

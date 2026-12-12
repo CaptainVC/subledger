@@ -7,6 +7,7 @@
   const live = !local && typeof google !== 'undefined' && Boolean(google.script?.run);
   const storageKey = 'subledger.demo.v2';
   const compactLayout = matchMedia('(max-width: 700px)');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const routes = {
     overview: ['Overview','layout-dashboard'], subscriptions: ['Subscriptions','layers-3'],
     recharges: ['Mobile recharges','smartphone'],
@@ -21,7 +22,6 @@
     overview: 'Your subscriptions and recurring expenses, at a glance.',
     subscriptions: 'Manage plans, renewals and payment history.',
     recharges: 'Track prepaid packs, payments and upcoming expiries.',
-    calendar: 'See exactly when your subscriptions are due.',
     insights: 'Understand where your recurring spend goes.',
     settings: 'Manage preferences, reminders and your data.'
   };
@@ -29,13 +29,18 @@
   const optionLabels = { method:'Payment method', beneficiary:'Beneficiary', payer:'Payer', owner:'Account owner', category:'Category' };
   const optionFields = Object.keys(optionLabels);
   let data, at, sheetUrl, chart, editItem, toastTimer, busy = false;
-  let route = 'overview', month, selected, dimension = 'category', chartPeriod = 12;
+  let route = 'overview', month, dimension = 'category', chartPeriod = 12;
   let spendPeriod = 'monthly', showFilters = false, optionsField = 'method';
   let weeklyBackups = [], weeklyBackupError = '';
   let driveConfig, driveStatus, driveError = '', drivePending = false, driveBusy = false, driveRetry;
   const filter = { search: '', status: '', category: '', sort: compactLayout.matches ? 'renewal' : 'name' };
   const rechargeFilter = { search:'', status:'' };
   const rechargeStatuses = { current:'In use', queued:'Queued', expired:'Expired', logged:'Logged', pending:'Payment pending', failed:'Failed', refunded:'Refunded' };
+  const activityLabels = {
+    'recharge-expiry':'Mobile plan expires', 'recharge-purchase':'Recharge paid', 'recharge-activation':'Mobile plan starts',
+    'recharge-pending':'Recharge pending', 'recharge-failed':'Recharge failed', trial:'Trial ends', upfront:'Upfront payment',
+    payment:'Payment recorded', refund:'Refund recorded'
+  };
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
   const i = icon => '<i data-lucide="' + icon + '" aria-hidden="true"></i>';
   const cap = value => value[0].toUpperCase() + value.slice(1);
@@ -82,10 +87,10 @@
   function bootstrapTheme() {
     const dark = data.settings.theme === 'dark' || data.settings.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches;
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    if (local) $('meta[name="theme-color"]').content = dark ? '#101018' : '#f3f2f8';
-    const button = $('.theme-toggle');
-    button.innerHTML = i(dark ? 'sun' : 'moon') + '<span>' + (dark ? 'Light mode' : 'Dark mode') + '</span>' + i('chevron-right');
-    $('.mobile-theme').innerHTML = i(dark ? 'sun' : 'moon');
+    if (local) $('meta[name="theme-color"]').content = dark ? '#0a0a0a' : '#fafafa';
+    const button = $('.mobile-theme');
+    button.innerHTML = i(dark ? 'sun' : 'moon');
+    button.setAttribute('aria-label',dark ? 'Switch to light theme' : 'Switch to dark theme');
   }
   function notify(message) {
     clearTimeout(toastTimer);
@@ -114,7 +119,6 @@
       if (formerZone !== data.settings.timezone) {
         at = now();
         month = at.slice(0,7) + '-01';
-        selected = at;
       }
       notify(result.message || message || 'Saved');
       if (dialog.open) dialog.close();
@@ -157,25 +161,29 @@
   const openLink = (to, label) => '<a class="text-button" href="#' + to + '" target="_self">' + label + ' ' + i('arrow-right') + '</a>';
   function heading() {
     const title = '<h1>' + routes[route][0] + '</h1>';
-    if (route === 'subscriptions' && compactLayout.matches) return '<div class="heading subscription-heading">' + title + '</div>';
-    return '<div class="heading"><div>' + title + '<p>' + subtitles[route] + '</p></div>' + (route === 'overview' ? '<span class="date-chip">' + i('calendar-days') + esc(dateLabel(at, { day:'numeric',month:'long',year:'numeric' })) + '</span>' : '') + '</div>';
+    const subtitle = route === 'subscriptions' && compactLayout.matches ? '' : subtitles[route];
+    return '<div class="heading"><div>' + title + (subtitle ? '<p>' + subtitle + '</p>' : '') + '</div>' + (route === 'overview' ? '<span class="date-chip">' + i('calendar-days') + esc(dateLabel(at, { day:'numeric',month:'long',year:'numeric' })) + '</span>' : '') + '</div>';
   }
   function metric(icon, kind, label, value, detail) {
-    return '<article class="metric ' + kind + '"><span class="metric-icon ' + kind + '">' + i(icon) + '</span><span class="metric-label">' + label + '</span><strong class="metric-value">' + esc(value) + '</strong><small>' + esc(detail) + '</small></article>';
+    return '<article class="metric ' + kind + '"><span class="metric-icon">' + i(icon) + '</span><span class="metric-label">' + label + '</span><strong class="metric-value">' + esc(value) + '</strong><small>' + esc(detail) + '</small></article>';
   }
   function warnings(summary) {
     return summary.missing.length ? '<p class="notice">Add reporting rates in Settings to include ' + esc(summary.missing.join(', ')) + ' in totals.</p>' : '';
   }
-  function lines(events) {
+  function lines(events, agenda = false) {
     return events.length ? '<div class="upcoming-list">' + events.map(event => {
-      const expiry = event.kind === 'recharge-expiry';
-      const label = expiry ? 'Mobile plan expires' : event.kind === 'recharge-purchase' ? 'Recharge paid'
-        : event.kind === 'trial' ? 'Trial ends' : event.manual ? 'Manual renewal' : event.kind === 'upfront' ? 'Upfront payment' : 'Auto-renews';
+      const refund = event.kind === 'refund';
+      const label = activityLabels[event.kind] || (event.manual ? 'Manual renewal' : 'Auto-renews');
       const detail = event.item.recharge ? label + ' · ' + event.item.recharge.line : label;
+      const hasAmount = !['recharge-expiry','recharge-activation'].includes(event.kind);
+      const shown = event.remaining ?? event.amount;
+      const value = shown ? (refund ? '−' : '') + money(shown / 100,event.item.currency) : 'Free';
+      const status = event.paid ? 'Paid' : refund ? 'Refund' : shown < event.amount ? 'Balance due' : '';
+      const info = (agenda ? status : [status,dateLabel(event.date)].filter(Boolean).join(' · '));
       return '<div class="upcoming-row"><button class="service-label table-service" data-action="edit" data-id="' + esc(event.item.id) + '">' +
         service(event.item) + '<span class="service-copy"><strong>' + esc(event.item.name) + '</strong><small>' + esc(detail) + '</small></span></button>' +
-        '<span class="line-amount">' + (expiry ? '' : '<strong>' + esc(event.amount ? money(event.amount / 100, event.item.currency) : 'Free') + '</strong>') +
-        '<small>' + esc(event.paid ? 'Paid · ' + dateLabel(event.date) : event.remaining < event.amount ? money(event.remaining / 100,event.item.currency) + ' left · ' + dateLabel(event.date) : dateLabel(event.date)) + '</small></span></div>';
+        '<span class="line-amount' + (refund ? ' refund-amount' : '') + '">' + (hasAmount ? '<strong>' + esc(event.paid ? money(event.amount / 100,event.item.currency) : value) + '</strong>' : '') +
+        (info ? '<small>' + esc(info) + '</small>' : '') + '</span></div>';
     }).join('') + '</div>' : empty('calendar-check','No charges or expiries in this period.');
   }
   function table(items, summary) {
@@ -192,10 +200,10 @@
   function overview(summary) {
     const next = summary.upcoming.filter(event => !event.paid && event.date < Ledger.addDays(at, 30));
     return warnings(summary) + '<section class="metrics" aria-label="Ledger summary">' +
-      metric('wallet','hero','Monthly spending',money(summary.normalized),'Normalized monthly cost') +
-      metric('trending-up','purple','Annual estimate',money(summary.normalized * 12),'Normalized yearly cost') +
-      metric('layers-3','green','Active subscriptions',summary.active,'Currently active') +
-      metric('calendar-clock','orange','Upcoming renewals',next.length,'In the next 30 days') +
+      metric('wallet','','Monthly spending',money(summary.normalized),'Normalized monthly cost') +
+      metric('trending-up','','Annual estimate',money(summary.normalized * 12),'Normalized yearly cost') +
+      metric('layers-3','','Active subscriptions',summary.active,'Currently active') +
+      metric('calendar-clock','warning','Upcoming renewals',next.length,'In the next 30 days') +
       '</section><div class="dashboard-grid"><section class="panel chart-panel"><div class="panel-head"><div><h2>Projected spending</h2><p>Scheduled cash outflow over the next year</p></div><select id="chart-period" class="chart-tag" aria-label="Chart period">' + option('12','Next 12 months',String(chartPeriod)) + option('6','Next 6 months',String(chartPeriod)) + '</select></div>' + chartMarkup() +
       '</section><section class="panel"><div class="panel-head"><div><h2>Upcoming renewals</h2><p>Your next scheduled charges</p></div>' + openLink('calendar','Calendar') + '</div>' + lines(next.slice(0,4)) + '</section></div>' +
       '<section class="panel table-panel"><div class="panel-head"><div><h2>Your subscriptions</h2></div>' + openLink('subscriptions','View all') + '</div>' + table(data.subscriptions.filter(item => !item.recharge).slice(0,5), summary) + '</section>';
@@ -260,7 +268,7 @@
       '<select id="status-filter" aria-label="Filter by status">' + option('','All statuses',filter.status) + Ledger.statuses.map(value => option(value,cap(value),filter.status)).join('') + '</select>' +
       '<select id="category-filter" aria-label="Filter by category">' + option('','All categories',filter.category) + [...new Set(data.subscriptions.filter(item => !item.recharge).map(item => item.category))].sort().map(value => option(value,value,filter.category)).join('') + '</select>' +
       '<select id="sort-filter" aria-label="Sort subscriptions">' + option('name','Service name',filter.sort) + option('amount','Highest amount',filter.sort) + option('renewal','Next renewal',filter.sort) + '</select></div>';
-    return planNavigation() + (compact ? warnings(summary) + spendSummary(summary) : '') +
+    return planNavigation() + warnings(summary) + spendSummary(summary) +
       '<div class="filters"><label class="search">' + i('search') + '<input type="search" id="search" aria-label="Search subscriptions" placeholder="Search subscriptions…" value="' + esc(filter.search) + '"></label>' +
       (compact ? action('toggle-filters', '', 'sliders-horizontal', 'icon-button' + (activeFilter ? ' filters-active' : ''), 'id="filter-toggle" aria-label="Filters and sort" aria-controls="plan-filters" aria-expanded="' + showFilters + '"') : '') +
       filters + '</div><section class="' + (compact ? 'plan-results' : 'panel table-panel') + '" id="subscription-results" aria-label="Subscription results">' + subscriptionResults(summary) + '</section>';
@@ -317,8 +325,8 @@
   function recharges(summary) {
     const expiring = Ledger.rechargeEvents(data.subscriptions,at,Ledger.addDays(at,8)).length;
     return planNavigation() + warnings(summary) + '<section class="metrics recharge-metrics" aria-label="Recharge summary">' +
-      metric('wallet','hero','Recharge spend this month',money(summary.rechargePaid - summary.rechargeRefunds),'Paid less refunds') +
-      metric('calendar-clock','orange','Expiring soon',expiring,'Today and the next 7 days') + '</section>' +
+      metric('wallet','','Recharge spend this month',money(summary.rechargePaid - summary.rechargeRefunds),'Paid less refunds') +
+      metric('calendar-clock','warning','Expiring soon',expiring,'Today and the next 7 days') + '</section>' +
       '<div class="filters"><label class="search">' + i('search') + '<input type="search" id="recharge-search" aria-label="Search recharges" placeholder="Search recharges…" value="' + esc(rechargeFilter.search) + '"></label>' +
       '<select id="recharge-status" aria-label="Filter recharge status">' + option('','All statuses',rechargeFilter.status) + option('expiring','Expiring soon',rechargeFilter.status) +
       Object.entries(rechargeStatuses).map(([value,label]) => option(value,label,rechargeFilter.status)).join('') +
@@ -326,28 +334,47 @@
   }
   function calendar() {
     const monthEnd = Ledger.addMonths(month,1);
-    const first = Ledger.addDays(month, -new Date(month + 'T00:00:00Z').getUTCDay());
-    const last = Ledger.addDays(first, 42);
-    const events = [...data.subscriptions.flatMap(item => Ledger.occurrences(item, first, last)),
-      ...Ledger.rechargeEvents(data.subscriptions,first,last,true)].sort((a,b) => a.item.name.localeCompare(b.item.name));
-    const counts = new Map();
-    for (const event of events) counts.set(event.date, (counts.get(event.date) || 0) + 1);
-    const days = Array.from({ length:42 }, (_, index) => {
+    const offset = new Date(month + 'T00:00:00Z').getUTCDay();
+    const first = Ledger.addDays(month,-offset);
+    const cellCount = Math.ceil((offset + Ledger.daysBetween(month,monthEnd)) / 7) * 7;
+    const events = Ledger.calendarActivity(data.subscriptions,month,monthEnd);
+    const dates = new Map();
+    for (const event of events) {
+      if (!dates.has(event.date)) dates.set(event.date,[]);
+      dates.get(event.date).push(event);
+    }
+    const days = Array.from({ length:cellCount }, (_, index) => {
       const date = Ledger.addDays(first, index);
-      const count = counts.get(date) || 0;
-      const style = (date < month || date >= monthEnd ? ' outside' : '') + (date === at ? ' today' : '');
-      return '<button class="calendar-day' + style + '" data-action="day" data-date="' + date + '" aria-pressed="' + (date === selected) + '" aria-label="' + esc(dateLabel(date,{weekday:'long',day:'numeric',month:'long',year:'numeric'})) + (count ? ', ' + count + ' scheduled' : '') + '">' + Ledger.day(date) + '<span>' + (count ? '● ' + count : '') + '</span></button>';
+      const count = dates.get(date)?.length || 0;
+      const outside = date < month || date >= monthEnd;
+      const style = 'calendar-day' + (outside ? ' outside' : date === at ? ' today' : '');
+      if (!count) return '<span class="' + style + '"' + (!outside && date === at ? ' aria-current="date"' : '') + '>' + Ledger.day(date) + '</span>';
+      const description = dateLabel(date,{weekday:'long',day:'numeric',month:'long',year:'numeric'}) + ', ' + count + (count === 1 ? ' activity' : ' activities');
+      return '<button class="' + style + ' has-activity" data-action="day" data-date="' + date + '" aria-controls="activity-' + date + '"' +
+        (date === at ? ' aria-current="date"' : '') + ' aria-label="' + esc(description) + '">' + Ledger.day(date) +
+        '<span class="day-count" aria-hidden="true">' + (count > 99 ? '99+' : count) + '</span></button>';
     });
-    return '<div class="calendar-shell"><section class="panel"><div class="panel-head"><div><h2>' + esc(dateLabel(month,{month:'long',year:'numeric'})) + '</h2><p>Renewals, payments and mobile plan expiries</p></div><div class="row-actions">' + action('prev','', 'chevron-left','icon-button','aria-label="Previous month"') + action('next','', 'chevron-right','icon-button','aria-label="Next month"') + '</div></div><div class="calendar-grid">' + ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => '<span class="day-label">' + day + '</span>').join('') + days.join('') + '</div></section><section class="panel"><div class="panel-head"><div><h2>' + esc(dateLabel(selected,{weekday:'long',day:'numeric',month:'long'})) + '</h2><p>Daily agenda</p></div></div>' + lines(events.filter(event => event.date === selected).map(event => ({ ...event, paid:event.paid || event.amount > 0 && event.item.payments.filter(payment => payment.type === 'payment' && payment.date === event.date).reduce((total,payment) => total + payment.amount,0) >= event.amount }))) + '</section></div>';
+    const title = esc(dateLabel(month,{month:'long',year:'numeric'}));
+    const current = month === at.slice(0,7) + '-01';
+    const agenda = [...dates].map(([date,entries]) => '<section class="agenda-day" aria-labelledby="activity-' + date + '"><h3 tabindex="-1" id="activity-' + date + '">' +
+      '<time datetime="' + date + '">' + esc(dateLabel(date,{weekday:'long',day:'numeric',month:'short'})) + '</time>' +
+      (date === at ? '<span class="badge">Today</span>' : '') + '</h3>' + lines(entries,true) + '</section>').join('');
+    return '<div class="calendar-shell"><section class="panel calendar-month" aria-labelledby="calendar-month-title"><div class="panel-head"><h2 id="calendar-month-title" tabindex="-1">' + title + '</h2>' +
+      '<div class="row-actions">' + action('prev','', 'chevron-left','icon-button','aria-label="Previous month"') + action('next','', 'chevron-right','icon-button','aria-label="Next month"') +
+      '</div></div><div class="calendar-grid">' + ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => '<span class="day-label">' + day + '</span>').join('') + days.join('') +
+      '</div>' + (current ? '' : action('this-month','This month','calendar-days','text-button month-return')) + '</section>' +
+      '<section class="panel calendar-agenda" aria-labelledby="calendar-agenda-title"><div class="panel-head"><div><h2 id="calendar-agenda-title">Monthly activity</h2><p>' +
+      title + '</p></div><span class="badge agenda-count">' + events.length + (events.length === 1 ? ' activity' : ' activities') + '</span></div>' +
+      (agenda || empty('calendar-check','No activity this month.')) + '</section></div>';
   }
   function insights(summary) {
     const projected = summary.months.reduce((total, bucket) => total + bucket.total, 0);
     const groups = summary.groups.map(([label, value]) => '<div class="group-row"><span>' + esc(label) + '</span><strong>' + esc(money(value)) + '</strong><div class="group-track"><span style="width:' + Math.min(100, value / summary.normalized * 100) + '%"></span></div></div>').join('');
     return warnings(summary) + '<section class="metrics" aria-label="Financial totals">' +
-      metric('wallet','hero','Projected cash outflow',money(projected),'From today through the next year') +
-      metric('receipt','purple','Payments this month',money(summary.actual),'Recorded payments and recharges') +
-      metric('undo-2','green','Refunds this month',money(summary.refunds),'Recorded refunds') +
-      metric('calculator','orange','Net paid this month',money(summary.actual - summary.refunds),'Payments less refunds') +
+      metric('wallet','','Projected cash outflow',money(projected),'From today through the next year') +
+      metric('receipt','','Payments this month',money(summary.actual),'Recorded payments and recharges') +
+      metric('undo-2','positive','Refunds this month',money(summary.refunds),'Recorded refunds') +
+      metric('calculator','','Net paid this month',money(summary.actual - summary.refunds),'Payments less refunds') +
       '</section><div class="dashboard-grid"><section class="panel chart-panel"><div class="panel-head"><div><h2>12-month cash projection</h2><p>Includes planned manual renewals. Payments recorded on a billing date reduce that charge.</p></div></div>' + chartMarkup() +
       '</section><section class="panel"><div class="panel-head"><div><h2>Spending breakdown</h2><p>Normalized monthly cost</p></div><select id="dimension" aria-label="Breakdown dimension">' + Object.keys(labels).filter(key => ['category','beneficiary','payer','method'].includes(key)).map(key => option(key,labels[key],dimension)).join('') + '</select></div><div class="groups">' + (groups || empty('chart-pie','No recurring spending to break down.')) + '</div></section></div>';
   }
@@ -524,15 +551,15 @@
       type: 'bar',
       data: {
         labels: months.map(bucket => dateLabel(bucket.date,{month:'short'})),
-        datasets: [{ label:'Scheduled', data:months.map(bucket => bucket.total), backgroundColor:months.map((_, index) => index % 3 === 0 ? '#7655ec' : index % 3 === 1 ? '#a58af7' : '#c7b8fb'), borderRadius:5, maxBarThickness:32 }]
+        datasets: [{ label:'Scheduled', data:months.map(bucket => bucket.total), backgroundColor:get('--chart-bar'), hoverBackgroundColor:get('--accent'), borderRadius:4, maxBarThickness:32 }]
       },
       options: {
         responsive:true, maintainAspectRatio:false, animation:false,
         interaction:{ mode:'index', intersect:false },
         plugins:{ legend:{display:false}, tooltip:{callbacks:{title:items => { const period = months[items[0].dataIndex]; return dateLabel(period.date) + ' – ' + dateLabel(Ledger.addDays(period.end,-1)); }, label:context => money(context.parsed.y)}} },
         scales:{
-          x:{grid:{display:false},border:{display:false},ticks:{color:get('--muted'),font:{family:'Manrope',size:10,weight:700},maxRotation:0}},
-          y:{beginAtZero:true,suggestedMax:1,grid:{color:get('--grid')},border:{display:false,dash:[4,4]},ticks:{maxTicksLimit:5,padding:7,color:get('--muted'),font:{family:'Manrope',size:10,weight:700},callback:value => money(value)}}
+          x:{grid:{display:false},border:{display:false},ticks:{color:get('--muted'),font:{family:'Geist, system-ui',size:11,weight:500},maxRotation:0}},
+          y:{beginAtZero:true,suggestedMax:1,grid:{color:get('--grid')},border:{display:false,dash:[4,4]},ticks:{maxTicksLimit:5,padding:7,color:get('--muted'),font:{family:'Geist, system-ui',size:11,weight:500},callback:value => money(value)}}
         }
       }
     });
@@ -543,13 +570,12 @@
     bootstrapTheme();
     if (!live && !local) $('#demo-label').lastChild.textContent = data.subscriptions.some(item => item.id.startsWith('sample-')) ? ' Sample data' : ' Local demo';
     const summary = Ledger.report(data, at, dimension);
-    const navigation = compactLayout.matches ? ['subscriptions','overview','calendar','insights','settings'] : Object.keys(routes).filter(key => key !== 'recharges');
+    const navigation = ['subscriptions','overview','calendar','insights','settings'];
     const selectedNav = route === 'recharges' ? 'subscriptions' : route;
     $('#nav').innerHTML = navigation.map(key => {
       const [label,icon] = routes[key];
       return '<a class="nav-link" href="#' + key + '" target="_self"' + (key === selectedNav ? ' aria-current="page"' : '') + '>' + i(icon) + '<span>' + label + '</span></a>';
     }).join('');
-    $('#crumb').textContent = routes[route][0];
     const addLabel = route === 'recharges' ? 'Add recharge' : 'Add subscription';
     $('.top-add').setAttribute('aria-label',addLabel);
     $('.top-add span').textContent = addLabel;
@@ -943,11 +969,17 @@
       await save({ type:'settings', settings:{ ...data.settings, theme:document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' } }, 'Appearance updated');
       return;
     }
-    if (command === 'day') { selected = date; month = date.slice(0,7) + '-01'; render(); $('[data-date="' + date + '"]')?.focus(); return; }
-    if (command === 'prev' || command === 'next') {
-      month = Ledger.addMonths(month, command === 'prev' ? -1 : 1);
-      selected = month === at.slice(0,7) + '-01' ? at : month;
-      render(); $('[data-action="' + command + '"]')?.focus(); return;
+    if (command === 'day') {
+      const group = $('#activity-' + date);
+      group?.focus({ preventScroll:true });
+      group?.scrollIntoView({ block:'start', behavior:reduceMotion.matches ? 'auto' : 'smooth' });
+      return;
+    }
+    if (['prev','next','this-month'].includes(command)) {
+      month = command === 'this-month' ? at.slice(0,7) + '-01' : Ledger.addMonths(month,command === 'prev' ? -1 : 1);
+      render();
+      $(command === 'this-month' ? '#calendar-month-title' : '[data-action="' + command + '"]')?.focus({ preventScroll:true });
+      return;
     }
     if (command === 'json') { await exportFile('json', JSON.stringify(data), 'application/json'); return; }
     if (command === 'csv') { await exportFile('csv', Ledger.exportCsv(data), 'text/csv;charset=utf-8'); return; }
@@ -1044,10 +1076,14 @@
   }
   function changeRoute() {
     const target = location.hash.slice(1);
+    const previous = route;
     route = Object.hasOwn(routes,target) ? target : compactLayout.matches ? 'subscriptions' : 'overview';
     render();
     main.focus({ preventScroll:true });
     window.scrollTo(0,0);
+    if (route !== previous && !reduceMotion.matches) {
+      main.animate([{ opacity:.75, transform:'translateY(3px)' },{ opacity:1, transform:'translateY(0)' }], { duration:160, easing:'ease-out' });
+    }
   }
   document.addEventListener('click', event => {
     const button = event.target.closest('button[data-action]');
@@ -1191,10 +1227,7 @@
     syncDrive();
     const date = now();
     if (date === at) return;
-    if (selected === at) {
-      month = date.slice(0,7) + '-01';
-      selected = date;
-    }
+    if (month === at.slice(0,7) + '-01') month = date.slice(0,7) + '-01';
     at = date;
     render();
   });
@@ -1209,7 +1242,6 @@
       data = loaded.data;
       at = loaded.today || now();
       month = at.slice(0,7) + '-01';
-      selected = at;
       sheetUrl = loaded.sheetUrl;
       $('#demo-label').hidden = live || local;
       $('#workspace-status').textContent = local ? 'Stored on this device' : live ? 'Private Google Sheet' : 'Local demo';

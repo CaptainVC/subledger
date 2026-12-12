@@ -69,6 +69,19 @@ test('pending and failed payments stay out of spending and refunds count on thei
   assert.equal(Ledger.rechargeEvents(data.subscriptions,'2026-12-10','2027-02-01').length,0);
 });
 
+test('monthly calendar shows recharge dates in order without carrying purchases into the next month', () => {
+  const active = pack({id:'active',start:'2027-01-01'},{days:4});
+  const refunded = pack({id:'refunded'},{outcome:'refunded',refundDate:'2027-01-02'});
+  const failed = pack({id:'failed'},{outcome:'failed'});
+  const data = [active,refunded,failed];
+  assert.deepEqual(Ledger.calendarActivity(data,'2026-12-01','2027-01-01').map(event => event.kind),[
+    'recharge-purchase','recharge-purchase','recharge-failed'
+  ]);
+  assert.deepEqual(Ledger.calendarActivity(data,'2027-01-01','2027-02-01').map(event => [event.date,event.kind]),[
+    ['2027-01-01','recharge-activation'], ['2027-01-02','refund'], ['2027-01-04','recharge-expiry']
+  ]);
+});
+
 test('recharge details survive JSON and CSV backups, and older backups still load', () => {
   const legacy = { ...Ledger.blank(), version:2 };
   assert.equal(Ledger.migrate(legacy).version,3);

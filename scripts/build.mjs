@@ -29,15 +29,17 @@ const operatorIcons = {
 for (const [operator, svg] of Object.entries(operatorIcons)) {
   operatorIcons[operator] = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
 }
-const font = await readFile('node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2');
+const [font, currencyFont] = await Promise.all(['latin','latin-ext'].map(subset =>
+  readFile('node_modules/@fontsource-variable/geist/files/geist-' + subset + '-wght-normal.woff2')));
 const sourceStyles = await read('src/styles.css');
-const styles = sourceStyles.replace('/* FONT */', `@font-face{font-family:Manrope;src:url(data:font/woff2;base64,${font.toString('base64')}) format('woff2');font-display:swap;font-weight:200 800}`);
+const fontFace = (file, range = '') => `@font-face{font-family:Geist;src:url(data:font/woff2;base64,${file.toString('base64')}) format('woff2');font-display:swap;font-weight:100 900${range}}`;
+const styles = sourceStyles.replace('/* FONT */', fontFace(font) + fontFace(currencyFont,';unicode-range:U+20B9'));
 const supportedZones = [...new Set([...Intl.supportedValuesOf('timeZone'), 'Asia/Kolkata', 'Asia/Calcutta', 'UTC'])];
 const domain = (await read('src/Domain.js')).replace(/\/\* IANA_ZONES \*\/ \[[^\]]+\]/, JSON.stringify(supportedZones));
 const licenses = await Promise.all([
   ['Chart.js', 'chart.js/LICENSE.md'],
   ['Lucide', 'lucide/LICENSE'],
-  ['Manrope', '@fontsource-variable/manrope/LICENSE'],
+  ['Geist', '@fontsource-variable/geist/LICENSE'],
   ['Simple Icons', 'simple-icons/LICENSE.md']
 ].map(async ([name, path]) => name + '\n' + await read('node_modules/' + path)));
 const parts = {
@@ -99,7 +101,7 @@ const icons = await Promise.all(iconNames.map(file => readFile('src/pwa/' + file
 const localEntry = renderEntry({ ...parts, CLIENT: [...localScripts, parts.CLIENT].join('\n') })
   .replace('<title>SubLedger</title>', `<title>SubLedger</title>
   <meta name="subledger-local" content="true">
-  <meta name="theme-color" content="#101018">
+  <meta name="theme-color" content="#fafafa">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-180.png">`)

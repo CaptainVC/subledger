@@ -11,25 +11,17 @@
 <body>
   <a class="skip" href="#main" target="_self">Skip to content</a>
   <div class="shell">
-    <aside class="sidebar">
-      <a class="brand" href="#overview" target="_self" aria-label="SubLedger home">
-        <span class="brand-mark"><i data-lucide="layers-3"></i></span>
-        <span>SubLedger<small>PERSONAL FINANCE</small></span>
-      </a>
-      <nav id="nav" aria-label="Main navigation"></nav>
-      <div class="rail-footer">
-        <div class="workspace"><span class="workspace-icon"><i data-lucide="shield-check"></i></span><span><strong>Personal workspace</strong><small id="workspace-status">Private ledger</small></span></div>
-        <button class="theme-toggle" data-action="theme"><i data-lucide="moon"></i><span>Dark mode</span><i data-lucide="chevron-right"></i></button>
-      </div>
-    </aside>
-    <div class="body">
-      <header class="topbar">
-        <div class="breadcrumbs"><i data-lucide="panels-top-left"></i><span>Workspace</span><i data-lucide="chevron-right"></i><strong id="crumb">Overview</strong></div>
-        <a class="brand mobile-brand" href="#subscriptions" target="_self" aria-label="SubLedger home"><span class="brand-mark"><i data-lucide="layers-3"></i></span><span>SubLedger</span></a>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="#subscriptions" target="_self" aria-label="SubLedger home">
+          <span class="brand-mark"><i data-lucide="layers-3"></i></span>
+          <span>SubLedger<small id="workspace-status">Private ledger</small></span>
+        </a>
         <div class="top-actions"><span class="demo-label" id="demo-label" hidden><span></span> Sample data</span><button class="icon-button mobile-theme" data-action="theme" aria-label="Toggle theme"><i data-lucide="moon"></i></button><button class="primary top-add" data-action="add" aria-label="Add subscription"><i data-lucide="plus"></i><span>Add subscription</span></button></div>
-      </header>
-      <main id="main" tabindex="-1"><div class="loading" role="status">Loading your ledger…</div></main>
-    </div>
+      </div>
+    </header>
+    <nav id="nav" aria-label="Main navigation"></nav>
+    <main id="main" tabindex="-1"><div class="loading" role="status">Loading your ledger…</div></main>
   </div>
   <dialog id="editor" aria-labelledby="dialog-title"></dialog>
   <input id="file-picker" type="file" accept=".json,.csv" hidden>

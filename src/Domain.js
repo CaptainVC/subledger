@@ -331,6 +331,34 @@ var Ledger = (() => {
     }
     return result;
   }
+  function calendarActivity(records, from, until) {
+    const includes = value => value && value >= from && value < until;
+    const events = rechargeEvents(records, from, until, true);
+    for (const item of records) {
+      if (item.recharge) {
+        const { purchased, refundDate, queued, outcome } = item.recharge;
+        if (includes(refundDate)) events.push({ date:refundDate, item, amount:item.amount, kind:'refund' });
+        if (includes(purchased) && ['failed','pending'].includes(outcome)) {
+          events.push({ date:purchased, item, amount:item.amount, kind:'recharge-' + outcome });
+        }
+        if (outcome === 'paid' && !queued && item.start !== purchased && includes(item.start)) {
+          events.push({ date:item.start, item, kind:'recharge-activation' });
+        }
+        continue;
+      }
+      const payments = new Map();
+      for (const payment of item.payments) {
+        if (!includes(payment.date)) continue;
+        events.push({ date:payment.date, item, amount:payment.amount, kind:payment.type, paid:payment.type === 'payment' });
+        if (payment.type === 'payment') payments.set(payment.date, (payments.get(payment.date) || 0) + payment.amount);
+      }
+      for (const event of occurrences(item, from, until)) {
+        const remaining = Math.max(0, event.amount - (payments.get(event.date) || 0));
+        if (remaining || event.amount === 0) events.push({ ...event, remaining });
+      }
+    }
+    return events.sort((a,b) => a.date.localeCompare(b.date) || a.item.name.localeCompare(b.item.name));
+  }
   function monthly(item, at) {
     if (item.recharge || !eligible(item, at) || item.start > at || item.plan === 'free-trial' && (!item.convert || at < item.renewal)) return 0;
     const unit = cadence(item);
@@ -461,6 +489,6 @@ var Ledger = (() => {
       return subscription({ ...item, recharge, id: item.id || newId(), amount: toMinor(item.amount), interval: Number(item.interval || 1), anchor: item.anchor ? Number(item.anchor) : null, auto: item.auto !== 'false', convert: item.convert === 'true' });
     });
   }
-  return { VERSION, plans, statuses, categories, optionLimits, defaults, blank, addDays, addMonths, daysBetween, today, date, day, host, websiteUrl, icon, toMinor, subscription, settings, migrate, apply, occurrences, monthly, price, report, eligible, reminderCandidates, importCsv, exportCsv, rechargeKinds, rechargeOutcomes, rechargeOperators, rechargeValidity, rechargeEnd, rechargeState, rechargeEvents, sameLine };
+  return { VERSION, plans, statuses, categories, optionLimits, defaults, blank, addDays, addMonths, daysBetween, today, date, day, host, websiteUrl, icon, toMinor, subscription, settings, migrate, apply, occurrences, calendarActivity, monthly, price, report, eligible, reminderCandidates, importCsv, exportCsv, rechargeKinds, rechargeOutcomes, rechargeOperators, rechargeValidity, rechargeEnd, rechargeState, rechargeEvents, sameLine };
 })();
 if (typeof module !== 'undefined') module.exports = Ledger;

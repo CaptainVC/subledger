@@ -8,7 +8,7 @@
     "dev": "npm run build && node scripts/serve.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/manrope": "5.2.8",
+    "@fontsource-variable/geist": "5.3.1",
     "chart.js": "4.4.9",
     "lucide": "0.511.0",
     "simple-icons": "11.15.0"

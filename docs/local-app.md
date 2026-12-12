@@ -26,6 +26,8 @@ Enter a bare domain such as `example.com` and SubLedger adds `https://`. When a 
 
 ## Reminders
 
+**Calendar** lists every activity in the displayed month in date order, including scheduled renewals, logged payments and refunds, and mobile recharge activity. Tap a marked date to jump to its entries. Use the month arrows to see another month or **This month** to return.
+
 The renewal calendar and cash forecast work locally. Export upcoming events and add them to a calendar to receive alerts managed by that calendar. Exported events are a snapshot of the dates and prices at the time of export. SubLedger does not run email or background reminder jobs in this edition.
 
 ## Hosting and updates
