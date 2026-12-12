@@ -1,6 +1,6 @@
 # Screens and navigation
 
-The sticky header keeps the theme and add controls available. Desktop uses five horizontal tabs and gives wider screens room for side-by-side cards. Phones open on Entries and keep all five destinations in a bottom bar. The Calcusaur-inspired visual system uses Geist, neutral light and dark surfaces, and colour for statuses such as expiries and refunds.
+The sticky header keeps the theme and add controls available. Desktop uses five horizontal tabs and gives wider screens room for side-by-side cards. Phones open on Entries and keep all five destinations in a bottom bar. Dark mode defaults to navy surfaces with periwinkle controls and charts. Light mode uses the same accents. Teal marks payments and refunds, and amber highlights upcoming renewals.
 
 | Screen | Layout and interaction |
 | --- | --- |

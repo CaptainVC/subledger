@@ -34,11 +34,7 @@ const LocalStore = (() => {
   }
 
   function readSnapshot(raw) {
-    if (raw === undefined) {
-      const data = Ledger.blank();
-      data.settings.theme = 'system';
-      return data;
-    }
+    if (raw === undefined) return Ledger.blank();
     return Ledger.migrate(JSON.parse(raw));
   }
 

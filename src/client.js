@@ -87,7 +87,7 @@
   function bootstrapTheme() {
     const dark = data.settings.theme === 'dark' || data.settings.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches;
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    if (local) $('meta[name="theme-color"]').content = dark ? '#0a0a0a' : '#fafafa';
+    if (local) $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim();
     const button = $('.mobile-theme');
     button.innerHTML = i(dark ? 'sun' : 'moon');
     button.setAttribute('aria-label',dark ? 'Switch to light theme' : 'Switch to dark theme');
@@ -182,7 +182,7 @@
       const info = (agenda ? status : [status,dateLabel(event.date)].filter(Boolean).join(' · '));
       return '<div class="upcoming-row"><button class="service-label table-service" data-action="edit" data-id="' + esc(event.item.id) + '">' +
         service(event.item) + '<span class="service-copy"><strong>' + esc(event.item.name) + '</strong><small>' + esc(detail) + '</small></span></button>' +
-        '<span class="line-amount' + (refund ? ' refund-amount' : '') + '">' + (hasAmount ? '<strong>' + esc(event.paid ? money(event.amount / 100,event.item.currency) : value) + '</strong>' : '') +
+        '<span class="line-amount' + (refund ? ' refund-amount' : event.paid ? ' paid-amount' : '') + '">' + (hasAmount ? '<strong>' + esc(event.paid ? money(event.amount / 100,event.item.currency) : value) + '</strong>' : '') +
         (info ? '<small>' + esc(info) + '</small>' : '') + '</span></div>';
     }).join('') + '</div>' : empty('calendar-check','No charges or expiries in this period.');
   }
@@ -192,7 +192,7 @@
   function overview(summary) {
     const next = summary.upcoming.filter(event => !event.paid && event.date < Ledger.addDays(at, 30));
     return warnings(summary) + '<section class="metrics" aria-label="Ledger summary">' +
-      metric('wallet','','Monthly spending',money(summary.normalized),'Normalized monthly cost') +
+      metric('wallet','featured','Monthly spending',money(summary.normalized),'Normalized monthly cost') +
       metric('trending-up','','Annual estimate',money(summary.normalized * 12),'Normalized yearly cost') +
       metric('layers-3','','Active subscriptions',summary.active,'Currently active') +
       metric('calendar-clock','warning','Upcoming renewals',next.length,'In the next 30 days') +
@@ -351,7 +351,7 @@
     const projected = summary.months.reduce((total, bucket) => total + bucket.total, 0);
     const groups = summary.groups.map(([label, value]) => '<div class="group-row"><span>' + esc(label) + '</span><strong>' + esc(money(value)) + '</strong><div class="group-track"><span style="width:' + Math.min(100, value / summary.normalized * 100) + '%"></span></div></div>').join('');
     return warnings(summary) + '<section class="metrics" aria-label="Financial totals">' +
-      metric('wallet','','Projected cash outflow',money(projected),'From today through the next year') +
+      metric('wallet','featured','Projected cash outflow',money(projected),'From today through the next year') +
       metric('receipt','','Payments this month',money(summary.actual),summary.rechargePaid ? money(summary.rechargePaid) + ' in recharges' : 'Recorded payments and recharges') +
       metric('undo-2','positive','Refunds this month',money(summary.refunds),'Recorded refunds') +
       metric('calculator','','Net paid this month',money(summary.actual - summary.refunds),'Payments less refunds') +
@@ -536,7 +536,11 @@
       options: {
         responsive:true, maintainAspectRatio:false, animation:false,
         interaction:{ mode:'index', intersect:false },
-        plugins:{ legend:{display:false}, tooltip:{callbacks:{title:items => { const period = months[items[0].dataIndex]; return dateLabel(period.date) + ' – ' + dateLabel(Ledger.addDays(period.end,-1)); }, label:context => money(context.parsed.y)}} },
+        plugins:{ legend:{display:false}, tooltip:{
+          backgroundColor:get('--surface-alt'), titleColor:get('--text'), bodyColor:get('--text'),
+          borderColor:get('--line'), borderWidth:1,
+          callbacks:{title:items => { const period = months[items[0].dataIndex]; return dateLabel(period.date) + ' – ' + dateLabel(Ledger.addDays(period.end,-1)); }, label:context => money(context.parsed.y)}
+        } },
         scales:{
           x:{grid:{display:false},border:{display:false},ticks:{color:get('--muted'),font:{family:'Geist, system-ui',size:11,weight:500},maxRotation:0}},
           y:{beginAtZero:true,suggestedMax:1,grid:{color:get('--grid')},border:{display:false,dash:[4,4]},ticks:{maxTicksLimit:5,padding:7,color:get('--muted'),font:{family:'Geist, system-ui',size:11,weight:500},callback:value => money(value)}}

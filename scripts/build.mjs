@@ -101,7 +101,7 @@ const icons = await Promise.all(iconNames.map(file => readFile('src/pwa/' + file
 const localEntry = renderEntry({ ...parts, CLIENT: [...localScripts, parts.CLIENT].join('\n') })
   .replace('<title>SubLedger</title>', `<title>SubLedger</title>
   <meta name="subledger-local" content="true">
-  <meta name="theme-color" content="#fafafa">
+  <meta name="theme-color" content="${JSON.parse(appManifest).theme_color}">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-180.png">`)

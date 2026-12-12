@@ -11,7 +11,7 @@ var Ledger = (() => {
   const rechargeOutcomes = { paid:'Paid', pending:'Payment pending', failed:'Failed', refunded:'Refunded' };
   const rechargeValidity = { days:'Number of days', date:'Exact expiry date', base:'Ends with base plan', none:'No tracked expiry' };
   const rechargeOperators = ['Jio','Airtel','Vi','BSNL','MTNL','Other'];
-  const defaults = { currency: 'INR', timezone: 'Asia/Kolkata', theme: 'light', rates: {}, reminder: 'off', lead: 3 };
+  const defaults = { currency: 'INR', timezone: 'Asia/Kolkata', theme: 'dark', rates: {}, reminder: 'off', lead: 3 };
   const blank = () => ({ version: VERSION, revision: 0, settings: { ...defaults, rates: {}, options:normalizeOptions() }, subscriptions: [] });
   const fail = message => { throw new Error(message); };
   const plain = (value, limit, field) => {
