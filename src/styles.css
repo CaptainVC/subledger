@@ -744,6 +744,21 @@ label.check {
   align-items: start;
   gap: 16px;
 }
+.calendar-shell [data-period="past"] {
+  --period-text: var(--subtle);
+  --period-bg: var(--surface-alt);
+  --period-border: var(--line);
+}
+.calendar-shell [data-period="today"] {
+  --period-text: var(--warning);
+  --period-bg: var(--warning-bg);
+  --period-border: var(--warning);
+}
+.calendar-shell [data-period="upcoming"] {
+  --period-text: var(--accent);
+  --period-bg: var(--accent-wash);
+  --period-border: var(--accent-line);
+}
 .calendar-month .panel-head {
   align-items: center;
 }
@@ -770,7 +785,7 @@ label.check {
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text);
+  color: var(--period-text, var(--text));
   font-weight: 550;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -779,25 +794,21 @@ label.check {
   color: var(--subtle);
   opacity: .72;
 }
-.calendar-day.has-activity {
-  background: var(--accent-wash);
-  border-color: var(--accent-line);
+.calendar-day.has-activity,
+.calendar-day[aria-current="date"] {
+  background: var(--period-bg);
+  border-color: var(--period-border);
 }
 .calendar-day.has-activity:hover,
 .calendar-day.has-activity:focus-visible {
-  background: var(--tint);
-  border-color: var(--focus);
-}
-.calendar-day.today {
-  border-color: var(--focus);
-  color: var(--accent);
+  border-color: var(--period-text);
 }
 .day-count {
   min-width: 15px;
   padding-inline: 2px;
   border-radius: 4px;
-  background: var(--tint);
-  color: var(--accent);
+  background: var(--surface);
+  color: inherit;
   font-size: 9px;
   font-weight: 650;
   line-height: 1.4;
@@ -824,14 +835,20 @@ label.check {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  border-block: 1px solid var(--line);
-  background: var(--surface-alt);
+  border: 1px solid var(--period-border);
+  background: var(--period-bg);
   border-radius: 6px;
-  color: var(--muted);
+  color: var(--period-text);
   min-height: 34px;
   padding: 5px 9px;
   font-size: 12px;
   font-weight: 600;
+}
+.agenda-period {
+  border-radius: 5px;
+  padding: 1px 6px;
+  background: var(--surface);
+  font-size: 11px;
 }
 .agenda-day h3:focus {
   outline: 2px solid var(--focus);

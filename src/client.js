@@ -312,6 +312,10 @@
       (compactLayout.matches ? action('toggle-filters', '', 'sliders-horizontal', 'icon-button' + (activeFilter ? ' filters-active' : ''), 'id="filter-toggle" aria-label="Filters and sort" aria-controls="plan-filters" aria-expanded="' + showFilters + '"') : '') +
       filters + '</div><section class="plan-results" id="entry-results" aria-label="Entry results">' + entryResults(summary) + '</section>';
   }
+  function calendarPeriod(date) {
+    if (date === at) return 'today';
+    return date < at ? 'past' : 'upcoming';
+  }
   function calendar() {
     const monthEnd = Ledger.addMonths(month,1);
     const offset = new Date(month + 'T00:00:00Z').getUTCDay();
@@ -327,18 +331,22 @@
       const date = Ledger.addDays(first, index);
       const count = dates.get(date)?.length || 0;
       const outside = date < month || date >= monthEnd;
-      const style = 'calendar-day' + (outside ? ' outside' : date === at ? ' today' : '');
-      if (!count) return '<span class="' + style + '"' + (!outside && date === at ? ' aria-current="date"' : '') + '>' + Ledger.day(date) + '</span>';
-      const description = dateLabel(date,{weekday:'long',day:'numeric',month:'long',year:'numeric'}) + ', ' + count + (count === 1 ? ' activity' : ' activities');
-      return '<button class="' + style + ' has-activity" data-action="day" data-date="' + date + '" aria-controls="activity-' + date + '"' +
-        (date === at ? ' aria-current="date"' : '') + ' aria-label="' + esc(description) + '">' + Ledger.day(date) +
+      const period = calendarPeriod(date);
+      const attributes = outside ? '' : ' data-period="' + period + '"' + (period === 'today' ? ' aria-current="date"' : '');
+      if (!count) return '<span class="calendar-day' + (outside ? ' outside' : '') + '"' + attributes + '>' + Ledger.day(date) + '</span>';
+      const description = dateLabel(date,{weekday:'long',day:'numeric',month:'long',year:'numeric'}) + ', ' + cap(period) + ', ' + count + (count === 1 ? ' activity' : ' activities');
+      return '<button class="calendar-day has-activity" data-action="day" data-date="' + date + '" aria-controls="activity-' + date + '"' +
+        attributes + ' aria-label="' + esc(description) + '">' + Ledger.day(date) +
         '<span class="day-count" aria-hidden="true">' + (count > 99 ? '99+' : count) + '</span></button>';
     });
     const title = esc(dateLabel(month,{month:'long',year:'numeric'}));
     const current = month === at.slice(0,7) + '-01';
-    const agenda = [...dates].map(([date,entries]) => '<section class="agenda-day" aria-labelledby="activity-' + date + '"><h3 tabindex="-1" id="activity-' + date + '">' +
-      '<time datetime="' + date + '">' + esc(dateLabel(date,{weekday:'long',day:'numeric',month:'short'})) + '</time>' +
-      (date === at ? '<span class="badge">Today</span>' : '') + '</h3>' + lines(entries,true) + '</section>').join('');
+    const agenda = [...dates].map(([date,entries]) => {
+      const period = calendarPeriod(date);
+      return '<section class="agenda-day" aria-labelledby="activity-' + date + '"><h3 tabindex="-1" id="activity-' + date + '" data-period="' + period + '">' +
+        '<time datetime="' + date + '">' + esc(dateLabel(date,{weekday:'long',day:'numeric',month:'short'})) + '</time>' +
+        '<span class="agenda-period">' + cap(period) + '</span></h3>' + lines(entries,true) + '</section>';
+    }).join('');
     return '<div class="calendar-shell"><section class="panel calendar-month" aria-labelledby="calendar-month-title"><div class="panel-head"><h2 id="calendar-month-title" tabindex="-1">' + title + '</h2>' +
       '<div class="row-actions">' + action('prev','', 'chevron-left','icon-button','aria-label="Previous month"') + action('next','', 'chevron-right','icon-button','aria-label="Next month"') +
       '</div></div><div class="calendar-grid">' + ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => '<span class="day-label">' + day + '</span>').join('') + days.join('') +
