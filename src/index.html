@@ -13,11 +13,21 @@
   <div class="shell">
     <header class="topbar">
       <div class="topbar-inner">
-        <a class="brand" href="#subscriptions" target="_self" aria-label="SubLedger home">
+        <a class="brand" href="#entries" target="_self" aria-label="SubLedger home">
           <span class="brand-mark"><i data-lucide="layers-3"></i></span>
           <span>SubLedger<small id="workspace-status">Private ledger</small></span>
         </a>
-        <div class="top-actions"><span class="demo-label" id="demo-label" hidden><span></span> Sample data</span><button class="icon-button mobile-theme" data-action="theme" aria-label="Toggle theme"><i data-lucide="moon"></i></button><button class="primary top-add" data-action="add" aria-label="Add subscription"><i data-lucide="plus"></i><span>Add subscription</span></button></div>
+        <div class="top-actions">
+          <span class="demo-label" id="demo-label" hidden><span></span> Sample data</span>
+          <button class="icon-button mobile-theme" data-action="theme" aria-label="Toggle theme"><i data-lucide="moon"></i></button>
+          <details class="add-menu" id="add-menu">
+            <summary class="primary top-add"><i data-lucide="plus" aria-hidden="true"></i><span>Add entry</span><i class="add-chevron" data-lucide="chevron-down" aria-hidden="true"></i></summary>
+            <div class="add-options" role="group" aria-label="Entry type">
+              <button type="button" data-action="add-subscription"><i data-lucide="layers-3" aria-hidden="true"></i>Subscription</button>
+              <button type="button" data-action="add-recharge"><i data-lucide="smartphone" aria-hidden="true"></i>Recharge</button>
+            </div>
+          </details>
+        </div>
       </div>
     </header>
     <nav id="nav" aria-label="Main navigation"></nav>
